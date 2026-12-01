@@ -94,7 +94,16 @@ func TestXtreamProvider_SaveSyncAndCategorySelection(t *testing.T) {
 		t.Fatalf("unexpected testResp: %+v", testResp)
 	}
 
-	// 2. Save provider selecting ONLY category "10" (CA | General)
+	// 2. Add an unrelated filter for another playlist to ensure Xtream selected categories are NOT blocked
+	Settings.Filter[0] = FilterStruct{
+		Active: true,
+		Name:   "PublicPlaylistOnly",
+		Type:   "group-title",
+		Filter: "Undefined",
+	}
+	_ = saveSettings(Settings)
+
+	// 3. Save provider selecting ONLY category "10" (CA | General)
 	saved, err := SaveXtreamProvider(XtreamSaveRequest{
 		Name:                   "My IPTV",
 		ServerURL:              srv.URL,
@@ -113,6 +122,19 @@ func TestXtreamProvider_SaveSyncAndCategorySelection(t *testing.T) {
 	}
 	if saved.Stats.LiveCount != 1 {
 		t.Fatalf("expected 1 live channel from selected category 10, got %d", saved.Stats.LiveCount)
+	}
+
+	// Verify Xtream channel survived cleanupXEPG() and appears in Mapping, M3U, and Plex /lineup.json!
+	if len(Data.XEPG.Channels) != 1 || Data.XEPG.XEPGCount != 1 {
+		t.Fatalf("expected 1 Xtream channel in Data.XEPG.Channels after cleanupXEPG, got len=%d count=%d", len(Data.XEPG.Channels), Data.XEPG.XEPGCount)
+	}
+	m3uRaw, err := os.ReadFile(System.File.M3U)
+	if err != nil || !strings.Contains(string(m3uRaw), "CA | TVA HD") {
+		t.Fatalf("expected CA | TVA HD in threadfin.m3u, got err=%v content=%q", err, string(m3uRaw))
+	}
+	lineupBytes, err := getLineup()
+	if err != nil || !strings.Contains(string(lineupBytes), "CA | TVA HD") {
+		t.Fatalf("expected CA | TVA HD in Plex /lineup.json, got err=%v content=%q", err, string(lineupBytes))
 	}
 
 	// 3. Verify NO plaintext password exists anywhere in settings.json, data/*.xtream.json, xepg.json, or threadfin.m3u

@@ -1723,6 +1723,12 @@ func cleanupXEPG() {
 		sourceIDs = append(sourceIDs, source)
 	}
 
+	for source, xp := range Settings.Files.Xtream {
+		if xp != nil && xp.Enabled {
+			sourceIDs = append(sourceIDs, source)
+		}
+	}
+
 	showInfo("XEPG:" + fmt.Sprintf("Cleanup database"))
 	Data.XEPG.XEPGCount = 0
 
@@ -1749,16 +1755,12 @@ func cleanupXEPG() {
 			hash := md5.Sum([]byte(hashInput))
 			m3uChannelHash := hex.EncodeToString(hash[:])
 
-			if indexOfString(m3uChannelHash, Data.Cache.Streams.Active) == -1 {
+			if indexOfString(m3uChannelHash, Data.Cache.Streams.Active) == -1 || indexOfString(xepgChannel.FileM3UID, sourceIDs) == -1 {
 				delete(Data.XEPG.Channels, id)
 			} else {
 				if xepgChannel.XActive && !xepgChannel.XHideChannel {
 					Data.XEPG.XEPGCount++
 				}
-			}
-
-			if indexOfString(xepgChannel.FileM3UID, sourceIDs) == -1 {
-				delete(Data.XEPG.Channels, id)
 			}
 
 		}

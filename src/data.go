@@ -927,7 +927,14 @@ func buildDatabaseDVR() (err error) {
 				var preview string
 				var status bool
 
-				if Settings.IgnoreFilters || (fileType == "xtream" && len(Data.Filter) == 0) {
+				xtreamSelectedMode := false
+				if fileType == "xtream" {
+					if xp, ok := Settings.Files.Xtream[id]; ok && xp != nil && xp.CategoryMode == "selected" {
+						xtreamSelectedMode = true
+					}
+				}
+
+				if Settings.IgnoreFilters || xtreamSelectedMode || (fileType == "xtream" && len(Data.Filter) == 0) {
 					status = true
 				} else {
 					var liveEvent bool
