@@ -807,3 +807,453 @@ Sidebar
   background-color: #555;
   box-shadow: 0 8px 16px 0 rgba(0,0,0,0.4), 0 6px 20px 0 rgba(0,0,0,0.39)
 }
+
+/* ===========================
+   Xtream Codes Native Theme
+   Matches Threadfin palette:
+   #000 / #111 / #222 / #333 / #444 / #00E6FF / lawngreen / red
+   =========================== */
+
+#popup .modal-content {
+  background-color: #222;
+  color: #fff;
+  border: 1px solid #333;
+}
+
+#popup .modal-footer {
+  background-color: #212529;
+  border-top: 1px solid #333;
+}
+
+#popup .modal-header .btn-close {
+  filter: invert(1) grayscale(100%) brightness(200%);
+}
+
+button.xc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  background-color: #000;
+  color: #fff;
+  border: 1px solid #222;
+  border-radius: 3px;
+  padding: 10px 20px;
+  margin: 4px 6px 4px 0;
+  font-size: 13px;
+  letter-spacing: 1px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+button.xc-btn:hover {
+  background-color: #00E6FF;
+  color: #000;
+  border-color: #00E6FF;
+}
+
+button.xc-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.xc-btn.xc-btn-sm {
+  padding: 6px 12px;
+  font-size: 12px;
+  margin: 0;
+}
+
+button.xc-btn.xc-btn-primary {
+  background-color: #111;
+  border: 1px solid #00E6FF;
+  color: #00E6FF;
+}
+
+button.xc-btn.xc-btn-primary:hover {
+  background-color: #00E6FF;
+  color: #000;
+}
+
+button.xc-btn.xc-btn-cancel {
+  background-color: transparent;
+  border: 1px solid #555;
+  color: #ddd;
+}
+
+button.xc-btn.xc-btn-cancel:hover {
+  background-color: #333;
+  color: #fff;
+  border-color: #777;
+}
+
+button.xc-btn.xc-btn-danger {
+  background-color: #000;
+  border: 1px solid #552222;
+  color: #ff6b6b;
+}
+
+button.xc-btn.xc-btn-danger:hover {
+  background-color: red;
+  color: #fff;
+  border-color: red;
+}
+
+.xc-endpoints-bar {
+  background-color: #222;
+  border: 1px solid #333;
+  border-left: 3px solid #00E6FF;
+  border-radius: 3px;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+
+.xc-endpoints-bar code {
+  color: #00E6FF;
+  background-color: #111;
+  padding: 2px 6px;
+  border-radius: 2px;
+  font-family: monospace;
+  letter-spacing: 0.5px;
+}
+
+.xc-empty-state {
+  background-color: #222;
+  border: 1px solid #333;
+  border-radius: 3px;
+  text-align: center;
+  padding: 40px 24px;
+}
+
+.xc-provider-card {
+  background-color: #222;
+  border: 1px solid #333;
+  border-left: 3px solid #555;
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.xc-provider-card.xc-state-active {
+  border-left-color: lawngreen;
+}
+
+.xc-provider-card.xc-state-warn {
+  border-left-color: gold;
+}
+
+.xc-provider-card.xc-state-err {
+  border-left-color: red;
+}
+
+.xc-card-header {
+  background-color: #181818;
+  border-bottom: 1px solid #333;
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.xc-card-body {
+  padding: 12px 14px;
+  flex: 1;
+  font-size: 12px;
+}
+
+.xc-card-footer {
+  background-color: #181818;
+  border-top: 1px solid #333;
+  padding: 10px 14px;
+  display: flex;
+  gap: 8px;
+}
+
+.xc-card-footer button.xc-btn {
+  flex: 1;
+}
+
+.xc-card-footer button.xc-btn.xc-btn-icon {
+  flex: 0 0 auto;
+}
+
+.xc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  background-color: #333;
+  color: #ddd;
+  border: 1px solid #444;
+}
+
+.xc-badge.xc-badge-active {
+  background-color: rgba(124, 252, 0, 0.14);
+  color: lawngreen;
+  border-color: rgba(124, 252, 0, 0.45);
+}
+
+.xc-badge.xc-badge-warn {
+  background-color: rgba(255, 215, 0, 0.14);
+  color: gold;
+  border-color: rgba(255, 215, 0, 0.45);
+}
+
+.xc-badge.xc-badge-err {
+  background-color: rgba(255, 0, 0, 0.16);
+  color: #ff6b6b;
+  border-color: rgba(255, 0, 0, 0.45);
+}
+
+.xc-badge.xc-badge-accent {
+  background-color: rgba(0, 230, 255, 0.12);
+  color: #00E6FF;
+  border-color: rgba(0, 230, 255, 0.45);
+}
+
+.xc-progress {
+  height: 6px;
+  background-color: #111;
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.xc-progress-bar {
+  height: 100%;
+  background-color: #00E6FF;
+}
+
+.xc-progress-bar.xc-bar-warn {
+  background-color: gold;
+}
+
+.xc-progress-bar.xc-bar-err {
+  background-color: red;
+}
+
+.xc-meta-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: #ccc;
+}
+
+.xc-meta-muted {
+  color: #999;
+}
+
+.xc-error-box {
+  background-color: rgba(255, 0, 0, 0.15);
+  border: 1px solid rgba(255, 0, 0, 0.45);
+  color: #ff8080;
+  padding: 6px 8px;
+  border-radius: 3px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+/* Modal form controls matching Threadfin dark theme */
+#popup .xc-form label.xc-label {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #ccc;
+  display: block;
+}
+
+#popup .xc-form input[type="text"],
+#popup .xc-form input[type="password"],
+#popup .xc-form input[type="number"],
+#popup .xc-form input[type="search"],
+#popup .xc-form select {
+  background-color: #333;
+  color: #fff;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 7px 10px;
+  width: 100%;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  margin: 0;
+}
+
+#popup .xc-form input:focus,
+#popup .xc-form select:focus {
+  border-color: #00E6FF;
+  outline: none;
+  background-color: #2b2b2b;
+  color: #fff;
+}
+
+#popup .xc-form label.xc-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+#popup .xc-form input[type="checkbox"].xc-checkbox {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #00E6FF;
+  background-color: #222;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+#popup .xc-form input[type="checkbox"].xc-checkbox:checked {
+  background-color: #00E6FF;
+}
+
+#popup .xc-form input[type="checkbox"].xc-checkbox:before {
+  margin-left: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+#popup .xc-form input[type="checkbox"].xc-checkbox:checked:before {
+  margin-left: 0;
+  content: "✓";
+  color: #000;
+  font-weight: bold;
+}
+
+.xc-cat-box {
+  background-color: #222;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.xc-cat-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #333;
+}
+
+.xc-cat-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#popup .xc-form .xc-cat-controls input[type="text"].xc-cat-filter {
+  width: 190px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background-color: #333;
+  color: #fff;
+  border: 1px solid #555;
+  border-radius: 3px;
+}
+
+.xc-cat-list {
+  max-height: 170px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+#popup .xc-form label.xc-cat-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: #eee;
+  cursor: pointer;
+  border-radius: 2px;
+  letter-spacing: 0.5px;
+}
+
+#popup .xc-form label.xc-cat-item:hover {
+  background-color: #333;
+}
+
+#popup .xc-form label.xc-cat-item.xc-hidden {
+  display: none !important;
+}
+
+.xc-details {
+  background-color: #222;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 10px;
+  margin-top: 10px;
+}
+
+.xc-details summary {
+  cursor: pointer;
+  color: #00E6FF;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.xc-priority-list {
+  margin: 0;
+  padding: 0;
+}
+
+.xc-priority-item {
+  background-color: #222;
+  border: 1px solid #333;
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  border-radius: 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.xc-table {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: #222;
+  font-size: 12px;
+}
+
+.xc-table th {
+  background-color: #181818;
+  border-bottom: 1px solid #333;
+  padding: 8px;
+  text-align: left;
+  color: #00E6FF;
+}
+
+.xc-table td {
+  border-bottom: 1px solid #333;
+  padding: 8px;
+  color: #eee;
+}
+
+.xc-webhook-row {
+  background-color: #222;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 10px;
+  margin-bottom: 8px;
+}

@@ -1,5 +1,6 @@
 // Native Xtream Codes UI: Provider Dashboard, Add/Edit Wizard Modal,
 // Category Picker, EPG Fuzzy Review Queue, EPG Source Priority & Webhooks.
+// Styled natively to match Threadfin's #111/#222/#333/#444/#00E6FF/lawngreen/red theme.
 var XTREAM_TEST_CACHE = null;
 var XTREAM_EDIT_ID = "";
 function escapeHtmlXtream(str) {
@@ -28,36 +29,51 @@ function formatUnixExpiry(exp) {
 function healthBadgeHtml(state) {
     switch (state) {
         case "active":
-            return '<span class="badge bg-success"><i class="fas fa-check-circle"></i> Active</span>';
+            return '<span class="xc-badge xc-badge-active"><i class="fas fa-check-circle"></i> Active</span>';
         case "expiring_soon":
-            return '<span class="badge bg-warning text-dark"><i class="fas fa-clock"></i> Expiring Soon</span>';
+            return '<span class="xc-badge xc-badge-warn"><i class="fas fa-clock"></i> Expiring Soon</span>';
         case "expired":
-            return '<span class="badge bg-danger"><i class="fas fa-times-circle"></i> Expired</span>';
+            return '<span class="xc-badge xc-badge-err"><i class="fas fa-times-circle"></i> Expired</span>';
         case "disabled":
-            return '<span class="badge bg-danger"><i class="fas fa-ban"></i> Disabled</span>';
+            return '<span class="xc-badge xc-badge-err"><i class="fas fa-ban"></i> Disabled</span>';
         case "connection_limit":
-            return '<span class="badge bg-warning text-dark"><i class="fas fa-exclamation-triangle"></i> Conn Limit</span>';
+            return '<span class="xc-badge xc-badge-warn"><i class="fas fa-exclamation-triangle"></i> Conn Limit</span>';
         case "error":
-            return '<span class="badge bg-danger"><i class="fas fa-exclamation-circle"></i> Error</span>';
+            return '<span class="xc-badge xc-badge-err"><i class="fas fa-exclamation-circle"></i> Error</span>';
         default:
-            return '<span class="badge bg-secondary">Unknown</span>';
+            return '<span class="xc-badge">Unknown</span>';
+    }
+}
+function cardStateClass(state) {
+    switch (state) {
+        case "active":
+            return "xc-state-active";
+        case "expiring_soon":
+        case "connection_limit":
+            return "xc-state-warn";
+        case "expired":
+        case "disabled":
+        case "error":
+            return "xc-state-err";
+        default:
+            return "";
     }
 }
 function renderXtreamMenu(doc, interaction) {
-    // Action buttons
-    var addBtn = document.createElement("button");
-    addBtn.className = "btn btn-primary me-2";
-    addBtn.innerHTML = '<i class="fas fa-plus"></i> Add IPTV Provider';
+    // Native Threadfin action buttons (black bg, cyan hover)
+    var addBtn = document.createElement("input");
+    addBtn.setAttribute("type", "button");
+    addBtn.setAttribute("value", "+ Add IPTV Provider");
     addBtn.onclick = function () { openXtreamProviderModal(""); };
     interaction.appendChild(addBtn);
-    var refreshAllBtn = document.createElement("button");
-    refreshAllBtn.className = "btn btn-outline-info me-2";
-    refreshAllBtn.innerHTML = '<i class="fas fa-sync-alt"></i> Refresh All';
+    var refreshAllBtn = document.createElement("input");
+    refreshAllBtn.setAttribute("type", "button");
+    refreshAllBtn.setAttribute("value", "Refresh All");
     refreshAllBtn.onclick = function () { refreshXtreamProvider(""); };
     interaction.appendChild(refreshAllBtn);
-    var healthBtn = document.createElement("button");
-    healthBtn.className = "btn btn-outline-success me-2";
-    healthBtn.innerHTML = '<i class="fas fa-heartbeat"></i> Check Health';
+    var healthBtn = document.createElement("input");
+    healthBtn.setAttribute("type", "button");
+    healthBtn.setAttribute("value", "Check Health");
     healthBtn.onclick = function () {
         var srv = new Server("checkXtreamHealth");
         srv.request({});
@@ -65,10 +81,10 @@ function renderXtreamMenu(doc, interaction) {
     interaction.appendChild(healthBtn);
     var container = document.createElement("div");
     container.id = "xtream-dashboard";
-    container.className = "container-fluid mt-3";
+    container.className = "container-fluid mt-2 px-0";
     var baseOrigin = window.location.origin;
     var endpointsBar = document.createElement("div");
-    endpointsBar.className = "alert alert-dark border border-secondary d-flex flex-wrap gap-3 align-items-center mb-3";
+    endpointsBar.className = "xc-endpoints-bar";
     endpointsBar.innerHTML =
         '<div><strong>Live M3U:</strong> <code>' + escapeHtmlXtream(baseOrigin + '/m3u/threadfin.m3u') + '</code></div>' +
             '<div><strong>VOD M3U:</strong> <code>' + escapeHtmlXtream(baseOrigin + '/m3u/vod.m3u') + '</code></div>' +
@@ -79,11 +95,11 @@ function renderXtreamMenu(doc, interaction) {
     var keys = getObjKeys(providers);
     if (keys.length === 0) {
         var empty = document.createElement("div");
-        empty.className = "card text-bg-dark border-secondary text-center p-5";
+        empty.className = "xc-empty-state";
         empty.innerHTML =
             '<h4>No Xtream Providers Configured</h4>' +
-                '<p class="text-muted mb-3">Add your IPTV provider using server URL, username, and password — Threadfin will automatically import Live TV, EPG, optional Movies/Series, and map channels intelligently.</p>' +
-                '<div><button class="btn btn-primary btn-lg" onclick="openXtreamProviderModal(\'\')"><i class="fas fa-plus"></i> Add IPTV Provider</button></div>';
+                '<p class="xc-meta-muted mb-3">Add your IPTV provider using server URL, username, and password — Threadfin will automatically import Live TV, EPG, optional Movies/Series, and map channels intelligently.</p>' +
+                '<div><button type="button" class="xc-btn xc-btn-primary" onclick="openXtreamProviderModal(\'\')"><i class="fas fa-plus"></i> Add IPTV Provider</button></div>';
         container.appendChild(empty);
         doc.appendChild(container);
         return;
@@ -100,42 +116,44 @@ function renderXtreamMenu(doc, interaction) {
         var p = providers[id];
         var status = p["account_status"] || {};
         var stats = p["stats"] || {};
+        var state = status["health_state"] || "unknown";
         var maxCons = p["max_connections_override"] > 0 ? p["max_connections_override"] : (status["max_connections"] || 1);
         var activeCons = status["active_cons"] || 0;
         var pct = maxCons > 0 ? Math.min(100, Math.round((activeCons / maxCons) * 100)) : 0;
-        var barClass = pct >= 90 ? "bg-danger" : (pct >= 70 ? "bg-warning" : "bg-info");
+        var barClass = pct >= 90 ? "xc-bar-err" : (pct >= 70 ? "xc-bar-warn" : "");
         var col = document.createElement("div");
         col.className = "col-md-6 col-xl-4";
         var errBanner = status["last_error"]
-            ? '<div class="alert alert-danger py-1 px-2 mt-2 mb-0 small">' + escapeHtmlXtream(status["last_error"]) + '</div>'
+            ? '<div class="xc-error-box">' + escapeHtmlXtream(status["last_error"]) + '</div>'
             : '';
         var modes = [];
         if (p["import_live"])
-            modes.push('<span class="badge bg-primary">Live (' + (stats["live_count"] || 0) + ')</span>');
+            modes.push('<span class="xc-badge xc-badge-accent">Live (' + (stats["live_count"] || 0) + ')</span>');
         if (p["import_vod"])
-            modes.push('<span class="badge bg-info text-dark">Movies (' + (stats["vod_count"] || 0) + ')</span>');
+            modes.push('<span class="xc-badge">Movies (' + (stats["vod_count"] || 0) + ')</span>');
         if (p["import_series"])
-            modes.push('<span class="badge bg-secondary">Series (' + (stats["series_count"] || 0) + ')</span>');
+            modes.push('<span class="xc-badge">Series (' + (stats["series_count"] || 0) + ')</span>');
+        modes.push('<span class="xc-badge">' + escapeHtmlXtream((p["stream_format"] || "ts").toUpperCase()) + '</span>');
         col.innerHTML =
-            '<div class="card text-bg-dark border-secondary h-100">' +
-                '<div class="card-header d-flex justify-content-between align-items-center">' +
-                '<div><span class="badge bg-secondary me-1">#' + (p["priority"] || 1) + '</span> <strong>' + escapeHtmlXtream(p["name"]) + '</strong></div>' +
-                healthBadgeHtml(status["health_state"] || "unknown") +
+            '<div class="xc-provider-card ' + cardStateClass(state) + '">' +
+                '<div class="xc-card-header">' +
+                '<div class="text-truncate"><span class="xc-badge me-1">#' + (p["priority"] || 1) + '</span> <strong>' + escapeHtmlXtream(p["name"]) + '</strong></div>' +
+                healthBadgeHtml(state) +
                 '</div>' +
-                '<div class="card-body small">' +
-                '<div class="mb-1 text-muted text-truncate"><i class="fas fa-server"></i> ' + escapeHtmlXtream(p["server_url"]) + ' &bull; <strong>' + escapeHtmlXtream(p["username"]) + '</strong></div>' +
-                '<div class="mb-2 d-flex flex-wrap gap-1">' + modes.join(" ") + ' <span class="badge bg-dark border border-secondary">' + escapeHtmlXtream((p["stream_format"] || "ts").toUpperCase()) + '</span></div>' +
-                '<div class="d-flex justify-content-between mb-1"><span>Expires:</span><strong>' + escapeHtmlXtream(formatUnixExpiry(status["exp_date"])) + '</strong></div>' +
-                '<div class="d-flex justify-content-between mb-1"><span>Connections:</span><strong>' + activeCons + ' / ' + maxCons + '</strong></div>' +
-                '<div class="progress mb-2" style="height:6px;"><div class="progress-bar ' + barClass + '" style="width:' + pct + '%"></div></div>' +
-                '<div class="d-flex justify-content-between text-muted"><span>Last Sync:</span><span>' + escapeHtmlXtream(p["last.update"] || "Never") + '</span></div>' +
-                '<div class="d-flex justify-content-between text-muted"><span>Health Check:</span><span>' + escapeHtmlXtream(p["last.health.check"] || "Never") + '</span></div>' +
+                '<div class="xc-card-body">' +
+                '<div class="mb-2 xc-meta-muted text-truncate"><i class="fas fa-server"></i> ' + escapeHtmlXtream(p["server_url"]) + ' &bull; <strong style="color:#fff;">' + escapeHtmlXtream(p["username"]) + '</strong></div>' +
+                '<div class="mb-2 d-flex flex-wrap gap-1">' + modes.join("") + '</div>' +
+                '<div class="xc-meta-row"><span>Expires:</span><strong>' + escapeHtmlXtream(formatUnixExpiry(status["exp_date"])) + '</strong></div>' +
+                '<div class="xc-meta-row"><span>Connections:</span><strong>' + activeCons + ' / ' + maxCons + '</strong></div>' +
+                '<div class="xc-progress"><div class="xc-progress-bar ' + barClass + '" style="width:' + pct + '%"></div></div>' +
+                '<div class="xc-meta-row xc-meta-muted"><span>Last Sync:</span><span>' + escapeHtmlXtream(p["last.update"] || "Never") + '</span></div>' +
+                '<div class="xc-meta-row xc-meta-muted"><span>Health Check:</span><span>' + escapeHtmlXtream(p["last.health.check"] || "Never") + '</span></div>' +
                 errBanner +
                 '</div>' +
-                '<div class="card-footer d-flex justify-content-between gap-2">' +
-                '<button class="btn btn-sm btn-outline-light flex-fill" onclick="openXtreamProviderModal(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-edit"></i> Edit</button>' +
-                '<button class="btn btn-sm btn-outline-info flex-fill" onclick="refreshXtreamProvider(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-sync-alt"></i> Refresh</button>' +
-                '<button class="btn btn-sm btn-outline-danger" onclick="deleteXtreamProvider(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-trash"></i></button>' +
+                '<div class="xc-card-footer">' +
+                '<button type="button" class="xc-btn xc-btn-sm" onclick="openXtreamProviderModal(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-edit"></i> Edit</button>' +
+                '<button type="button" class="xc-btn xc-btn-sm" onclick="refreshXtreamProvider(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-sync-alt"></i> Refresh</button>' +
+                '<button type="button" class="xc-btn xc-btn-sm xc-btn-danger xc-btn-icon" title="Delete provider" onclick="deleteXtreamProvider(\'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-trash"></i></button>' +
                 '</div>' +
                 '</div>';
         row.appendChild(col);
@@ -175,63 +193,65 @@ function openXtreamProviderModal(providerID) {
     var strmPath = existing ? (existing["strm_export_path"] || "") : "";
     var enabled = existing ? existing["enabled"] !== false : true;
     body.innerHTML =
-        '<div class="p-2">' +
+        '<div class="xc-form p-1">' +
             '<div class="row g-3">' +
             '<div class="col-md-6">' +
-            '<label class="form-label">Provider Name</label>' +
-            '<input type="text" class="form-control" id="xc-name" placeholder="My IPTV Provider" value="' + escapeHtmlXtream(nameVal) + '">' +
+            '<label class="xc-label" for="xc-name">Provider Name</label>' +
+            '<input type="text" id="xc-name" placeholder="My IPTV Provider" value="' + escapeHtmlXtream(nameVal) + '">' +
             '</div>' +
             '<div class="col-md-6">' +
-            '<label class="form-label">Provider URL</label>' +
-            '<input type="text" class="form-control" id="xc-url" placeholder="http://provider.example.com:8080" value="' + escapeHtmlXtream(urlVal) + '">' +
+            '<label class="xc-label" for="xc-url">Provider URL</label>' +
+            '<input type="text" id="xc-url" placeholder="http://provider.example.com:8080" value="' + escapeHtmlXtream(urlVal) + '">' +
             '</div>' +
             '<div class="col-md-6">' +
-            '<label class="form-label">Username</label>' +
-            '<input type="text" class="form-control" id="xc-user" placeholder="username" value="' + escapeHtmlXtream(userVal) + '">' +
+            '<label class="xc-label" for="xc-user">Username</label>' +
+            '<input type="text" id="xc-user" placeholder="username" value="' + escapeHtmlXtream(userVal) + '">' +
             '</div>' +
             '<div class="col-md-6">' +
-            '<label class="form-label">Password</label>' +
-            '<input type="password" class="form-control" id="xc-pass" placeholder="' + (existing ? 'Leave blank to keep existing encrypted password' : 'password') + '">' +
+            '<label class="xc-label" for="xc-pass">Password</label>' +
+            '<input type="password" id="xc-pass" placeholder="' + (existing ? 'Leave blank to keep existing encrypted password' : 'password') + '">' +
             '</div>' +
             '</div>' +
-            '<div class="mt-3 d-flex align-items-center gap-3">' +
-            '<button type="button" class="btn btn-outline-info" onclick="testXtreamCredentials()"><i class="fas fa-plug"></i> Test &amp; Load Categories</button>' +
+            '<div class="mt-3 d-flex flex-wrap align-items-center gap-3">' +
+            '<button type="button" class="xc-btn xc-btn-primary xc-btn-sm" onclick="testXtreamCredentials()"><i class="fas fa-plug"></i> Test &amp; Load Categories</button>' +
             '<div id="xc-test-status" class="small"></div>' +
             '</div>' +
             '<hr class="my-3">' +
-            '<h6>Import Content Types</h6>' +
+            '<h6 style="color:#00E6FF;margin-bottom:10px;">Import Content Types</h6>' +
             '<div class="row g-2 mb-3">' +
-            '<div class="col-md-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="xc-import-live"' + (importLive ? ' checked' : '') + '><label class="form-check-label" for="xc-import-live"><strong>Live TV</strong> (Enabled)</label></div></div>' +
-            '<div class="col-md-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="xc-import-vod"' + (importVod ? ' checked' : '') + '><label class="form-check-label" for="xc-import-vod"><strong>Movies</strong> (Optional)</label></div></div>' +
-            '<div class="col-md-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="xc-import-series"' + (importSeries ? ' checked' : '') + '><label class="form-check-label" for="xc-import-series"><strong>Series</strong> (Optional)</label></div></div>' +
+            '<div class="col-md-4"><label class="xc-toggle-row"><input class="xc-checkbox" type="checkbox" id="xc-import-live"' + (importLive ? ' checked' : '') + '><span><strong>Live TV</strong> (Enabled)</span></label></div>' +
+            '<div class="col-md-4"><label class="xc-toggle-row"><input class="xc-checkbox" type="checkbox" id="xc-import-vod"' + (importVod ? ' checked' : '') + '><span><strong>Movies</strong> (Optional)</span></label></div>' +
+            '<div class="col-md-4"><label class="xc-toggle-row"><input class="xc-checkbox" type="checkbox" id="xc-import-series"' + (importSeries ? ' checked' : '') + '><span><strong>Series</strong> (Optional)</span></label></div>' +
             '</div>' +
-            '<div class="mb-2 d-flex align-items-center gap-3">' +
-            '<label class="form-label mb-0">Category Mode:</label>' +
-            '<select id="xc-cat-mode" class="form-select form-select-sm w-auto" onchange="toggleXtreamCategoryPickers()">' +
+            '<div class="row g-2 align-items-center mb-3">' +
+            '<div class="col-auto"><label class="xc-label mb-0" for="xc-cat-mode">Category Mode:</label></div>' +
+            '<div class="col-md-7">' +
+            '<select id="xc-cat-mode" onchange="toggleXtreamCategoryPickers()">' +
             '<option value="selected"' + (catMode === 'selected' ? ' selected' : '') + '>Selected Categories Only (new upstream categories ignored)</option>' +
             '<option value="all"' + (catMode === 'all' ? ' selected' : '') + '>Import All Categories</option>' +
             '</select>' +
             '</div>' +
-            '<div id="xc-categories-container" class="mb-3"></div>' +
-            '<details class="border border-secondary rounded p-2 mt-2">' +
-            '<summary class="fw-bold" style="cursor:pointer;">Advanced Options (Format, Priority, User-Agent, Refresh, .strm Export)</summary>' +
+            '</div>' +
+            '<div id="xc-categories-container" class="mb-2"></div>' +
+            '<details class="xc-details">' +
+            '<summary>Advanced Options (Format, Priority, User-Agent, Refresh, .strm Export)</summary>' +
             '<div class="row g-2 mt-2">' +
-            '<div class="col-md-3"><label class="form-label small">Stream Format</label><select id="xc-format" class="form-select form-select-sm"><option value="ts"' + (formatVal === 'ts' ? ' selected' : '') + '>MPEG-TS (.ts)</option><option value="m3u8"' + (formatVal === 'm3u8' ? ' selected' : '') + '>HLS (.m3u8)</option></select></div>' +
-            '<div class="col-md-3"><label class="form-label small">Failover Priority</label><input type="number" min="1" class="form-control form-control-sm" id="xc-priority" value="' + prioVal + '"></div>' +
-            '<div class="col-md-3"><label class="form-label small">Max Conns Override (0=auto)</label><input type="number" min="0" class="form-control form-control-sm" id="xc-max-cons" value="' + maxConnVal + '"></div>' +
-            '<div class="col-md-3"><label class="form-label small">Buffer Mode</label><select id="xc-buffer" class="form-select form-select-sm"><option value=""' + (bufferVal === '' ? ' selected' : '') + '>Inherit Global</option><option value="-"' + (bufferVal === '-' ? ' selected' : '') + '>Pass-Through Proxy (-)</option><option value="ffmpeg"' + (bufferVal === 'ffmpeg' ? ' selected' : '') + '>FFmpeg</option><option value="vlc"' + (bufferVal === 'vlc' ? ' selected' : '') + '>VLC</option></select></div>' +
-            '<div class="col-md-4"><label class="form-label small">Custom User-Agent</label><input type="text" class="form-control form-control-sm" id="xc-ua" placeholder="Threadfin/Xtream" value="' + escapeHtmlXtream(uaVal) + '"></div>' +
-            '<div class="col-md-4"><label class="form-label small">Playlist Refresh (min, 0=global)</label><input type="number" min="0" class="form-control form-control-sm" id="xc-refresh-min" value="' + refIntVal + '"></div>' +
-            '<div class="col-md-4"><label class="form-label small">EPG Refresh (min, 0=global)</label><input type="number" min="0" class="form-control form-control-sm" id="xc-epg-min" value="' + epgIntVal + '"></div>' +
-            '<div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="xc-enabled"' + (enabled ? ' checked' : '') + '><label class="form-check-label small" for="xc-enabled">Provider Enabled</label></div></div>' +
-            '<div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="xc-strm-enabled"' + (strmEnabled ? ' checked' : '') + '><label class="form-check-label small" for="xc-strm-enabled">Export .strm Library</label></div></div>' +
-            '<div class="col-md-4"><label class="form-label small">.strm Export Path (optional)</label><input type="text" class="form-control form-control-sm" id="xc-strm-path" placeholder="Default: data/strm/<name>" value="' + escapeHtmlXtream(strmPath) + '"></div>' +
+            '<div class="col-md-3"><label class="xc-label" for="xc-format">Stream Format</label><select id="xc-format"><option value="ts"' + (formatVal === 'ts' ? ' selected' : '') + '>MPEG-TS (.ts)</option><option value="m3u8"' + (formatVal === 'm3u8' ? ' selected' : '') + '>HLS (.m3u8)</option></select></div>' +
+            '<div class="col-md-3"><label class="xc-label" for="xc-priority">Failover Priority</label><input type="number" min="1" id="xc-priority" value="' + prioVal + '"></div>' +
+            '<div class="col-md-3"><label class="xc-label" for="xc-max-cons">Max Conns (0=auto)</label><input type="number" min="0" id="xc-max-cons" value="' + maxConnVal + '"></div>' +
+            '<div class="col-md-3"><label class="xc-label" for="xc-buffer">Buffer Mode</label><select id="xc-buffer"><option value=""' + (bufferVal === '' ? ' selected' : '') + '>Inherit Global</option><option value="-"' + (bufferVal === '-' ? ' selected' : '') + '>Pass-Through Proxy (-)</option><option value="ffmpeg"' + (bufferVal === 'ffmpeg' ? ' selected' : '') + '>FFmpeg</option><option value="vlc"' + (bufferVal === 'vlc' ? ' selected' : '') + '>VLC</option></select></div>' +
+            '<div class="col-md-4"><label class="xc-label" for="xc-ua">Custom User-Agent</label><input type="text" id="xc-ua" placeholder="Threadfin/Xtream" value="' + escapeHtmlXtream(uaVal) + '"></div>' +
+            '<div class="col-md-4"><label class="xc-label" for="xc-refresh-min">Playlist Refresh (min, 0=global)</label><input type="number" min="0" id="xc-refresh-min" value="' + refIntVal + '"></div>' +
+            '<div class="col-md-4"><label class="xc-label" for="xc-epg-min">EPG Refresh (min, 0=global)</label><input type="number" min="0" id="xc-epg-min" value="' + epgIntVal + '"></div>' +
+            '<div class="col-md-4 pt-2"><label class="xc-toggle-row"><input class="xc-checkbox" type="checkbox" id="xc-enabled"' + (enabled ? ' checked' : '') + '><span>Provider Enabled</span></label></div>' +
+            '<div class="col-md-4 pt-2"><label class="xc-toggle-row"><input class="xc-checkbox" type="checkbox" id="xc-strm-enabled"' + (strmEnabled ? ' checked' : '') + '><span>Export .strm Library</span></label></div>' +
+            '<div class="col-md-4"><label class="xc-label" for="xc-strm-path">.strm Export Path (optional)</label><input type="text" id="xc-strm-path" placeholder="Default: data/strm/<name>" value="' + escapeHtmlXtream(strmPath) + '"></div>' +
             '</div>' +
             '</details>' +
             '</div>';
     footer.innerHTML =
-        '<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>' +
-            '<button type="button" class="btn btn-primary" onclick="submitXtreamProvider()"><i class="fas fa-download"></i> ' + (existing ? 'Save Provider' : 'Import Provider') + '</button>';
+        '<button type="button" class="xc-btn xc-btn-cancel" data-bs-dismiss="modal">Cancel</button>' +
+            '<button type="button" class="xc-btn xc-btn-primary" onclick="submitXtreamProvider()"><i class="fas fa-download"></i> ' + (existing ? 'Save Provider' : 'Import Provider') + '</button>';
     // Render already-cached categories if editing an existing provider
     if (existing && existing["stats"]) {
         renderCategoryChecklists(existing["stats"]["live_categories"] || [], existing["stats"]["vod_categories"] || [], existing["stats"]["series_categories"] || [], existing["selected_live_categories"] || [], existing["selected_vod_categories"] || [], existing["selected_series_categories"] || []);
@@ -249,7 +269,7 @@ function toggleXtreamCategoryPickers() {
 function testXtreamCredentials() {
     var statusEl = document.getElementById("xc-test-status");
     if (statusEl) {
-        statusEl.innerHTML = '<span class="text-info"><i class="fas fa-spinner fa-spin"></i> Connecting to provider...</span>';
+        statusEl.innerHTML = '<span style="color:#00E6FF;"><i class="fas fa-spinner fa-spin"></i> Connecting to provider...</span>';
     }
     var payload = {
         xtreamTest: {
@@ -289,22 +309,24 @@ function renderCategoryChecklists(liveCats, vodCats, seriesCats, selLive, selVod
         selected.forEach(function (id) { selMap[String(id)] = true; });
         var itemsHtml = cats.map(function (c) {
             var cid = String(c["category_id"]);
-            var cname = escapeHtmlXtream(c["category_name"]);
+            var rawName = String(c["category_name"] || "");
+            var cname = escapeHtmlXtream(rawName);
             var checked = selMap[cid] ? " checked" : "";
-            return '<label class="d-block small xc-cat-item" data-name="' + cname.toLowerCase() + '">' +
-                '<input type="checkbox" class="form-check-input me-1 xc-cat-' + prefix + '" value="' + escapeHtmlXtream(cid) + '"' + checked + '> ' + cname +
+            return '<label class="xc-cat-item" data-name="' + escapeHtmlXtream(rawName.toLowerCase()) + '">' +
+                '<input type="checkbox" class="xc-checkbox xc-cat-' + prefix + '" value="' + escapeHtmlXtream(cid) + '"' + checked + '> ' +
+                '<span>' + cname + '</span>' +
                 '</label>';
         }).join("");
-        return '<div class="border border-secondary rounded p-2 mb-2">' +
-            '<div class="d-flex justify-content-between align-items-center mb-1">' +
-            '<strong>' + title + ' (' + cats.length + ')</strong>' +
-            '<div>' +
-            '<input type="text" class="form-control form-control-sm d-inline-block w-auto me-1" placeholder="Filter..." oninput="filterXtreamCategoryList(this, \'' + prefix + '\')">' +
-            '<button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="setAllXtreamCats(\'' + prefix + '\', true)">All</button>' +
-            '<button type="button" class="btn btn-sm btn-outline-secondary" onclick="setAllXtreamCats(\'' + prefix + '\', false)">None</button>' +
+        return '<div class="xc-cat-box">' +
+            '<div class="xc-cat-header">' +
+            '<div><strong>' + title + '</strong> <span id="xc-cat-count-' + prefix + '" class="xc-meta-muted small">(' + cats.length + ')</span></div>' +
+            '<div class="xc-cat-controls">' +
+            '<input type="text" class="xc-cat-filter" placeholder="Filter categories..." oninput="filterXtreamCategoryList(this, \'' + prefix + '\')" onkeyup="filterXtreamCategoryList(this, \'' + prefix + '\')">' +
+            '<button type="button" class="xc-btn xc-btn-sm" onclick="setAllXtreamCats(\'' + prefix + '\', true)">All</button>' +
+            '<button type="button" class="xc-btn xc-btn-sm xc-btn-cancel" onclick="setAllXtreamCats(\'' + prefix + '\', false)">None</button>' +
             '</div>' +
             '</div>' +
-            '<div id="xc-cat-list-' + prefix + '" style="max-height:150px;overflow-y:auto;">' + itemsHtml + '</div>' +
+            '<div id="xc-cat-list-' + prefix + '" class="xc-cat-list">' + itemsHtml + '</div>' +
             '</div>';
     }
     container.innerHTML =
@@ -313,22 +335,36 @@ function renderCategoryChecklists(liveCats, vodCats, seriesCats, selLive, selVod
             buildSection("Series Categories", "series", seriesCats, selSeries);
 }
 function filterXtreamCategoryList(input, prefix) {
-    var q = (input.value || "").toLowerCase();
+    var q = (input.value || "").trim().toLowerCase();
     var list = document.getElementById("xc-cat-list-" + prefix);
     if (!list)
         return;
     var labels = list.getElementsByClassName("xc-cat-item");
+    var visibleCount = 0;
     for (var i = 0; i < labels.length; i++) {
         var el = labels[i];
-        var name = el.getAttribute("data-name") || "";
-        el.style.display = name.indexOf(q) >= 0 ? "" : "none";
+        var name = (el.getAttribute("data-name") || el.textContent || "").toLowerCase();
+        var matches = q === "" || name.indexOf(q) >= 0;
+        if (matches) {
+            el.classList.remove("xc-hidden");
+            visibleCount++;
+        }
+        else {
+            el.classList.add("xc-hidden");
+        }
+    }
+    var countEl = document.getElementById("xc-cat-count-" + prefix);
+    if (countEl) {
+        countEl.textContent = q === ""
+            ? "(" + labels.length + ")"
+            : "(" + visibleCount + " / " + labels.length + ")";
     }
 }
 function setAllXtreamCats(prefix, checked) {
     var boxes = document.getElementsByClassName("xc-cat-" + prefix);
     for (var i = 0; i < boxes.length; i++) {
         var cb = boxes[i];
-        if (cb.parentElement && cb.parentElement.style.display !== "none") {
+        if (cb.parentElement && !cb.parentElement.classList.contains("xc-hidden")) {
             cb.checked = checked;
         }
     }
@@ -398,29 +434,29 @@ function openEpgReviewQueueModal() {
     header.innerHTML = '<h4 class="modal-title">Intelligent EPG Review Queue (' + keys.length + ')</h4>' +
         '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>';
     if (keys.length === 0) {
-        body.innerHTML = '<div class="alert alert-success">No medium-confidence fuzzy EPG matches waiting for review!</div>';
+        body.innerHTML = '<div class="xc-empty-state"><span class="xc-badge xc-badge-active mb-2"><i class="fas fa-check"></i> All Clear</span><p class="mb-0">No medium-confidence fuzzy EPG matches waiting for review.</p></div>';
     }
     else {
         var rows = keys.map(function (id) {
             var s = queue[id];
             var pct = Math.round((s["confidence"] || 0) * 100);
             return '<tr>' +
-                '<td><strong>' + escapeHtmlXtream(s["channel_name"]) + '</strong><br><small class="text-muted">' + escapeHtmlXtream(s["provider_name"]) + ' / ' + escapeHtmlXtream(s["group_title"]) + '</small></td>' +
-                '<td>' + escapeHtmlXtream(s["candidate_display_name"]) + '<br><code>' + escapeHtmlXtream(s["candidate_xmltv_id"]) + '</code></td>' +
-                '<td><span class="badge bg-warning text-dark">' + pct + '%</span></td>' +
+                '<td><strong>' + escapeHtmlXtream(s["channel_name"]) + '</strong><br><small class="xc-meta-muted">' + escapeHtmlXtream(s["provider_name"]) + ' / ' + escapeHtmlXtream(s["group_title"]) + '</small></td>' +
+                '<td>' + escapeHtmlXtream(s["candidate_display_name"]) + '<br><code style="color:#00E6FF;">' + escapeHtmlXtream(s["candidate_xmltv_id"]) + '</code></td>' +
+                '<td><span class="xc-badge xc-badge-warn">' + pct + '%</span></td>' +
                 '<td class="text-end">' +
-                '<button class="btn btn-sm btn-success me-1" onclick="sendEpgSuggestion(\'approve\', \'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-check"></i> Approve</button>' +
-                '<button class="btn btn-sm btn-outline-secondary" onclick="sendEpgSuggestion(\'reject\', \'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-times"></i></button>' +
+                '<button type="button" class="xc-btn xc-btn-sm xc-btn-primary me-1" onclick="sendEpgSuggestion(\'approve\', \'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-check"></i> Approve</button>' +
+                '<button type="button" class="xc-btn xc-btn-sm xc-btn-cancel" onclick="sendEpgSuggestion(\'reject\', \'' + escapeHtmlXtream(id) + '\')"><i class="fas fa-times"></i></button>' +
                 '</td>' +
                 '</tr>';
         }).join("");
         body.innerHTML =
-            '<p class="small text-muted">Approving a suggestion applies the EPG mapping and locks it as a manual override so refreshes will never overwrite it.</p>' +
-                '<div class="table-responsive"><table class="table table-dark table-sm align-middle"><thead><tr><th>Channel</th><th>Suggested XMLTV Match</th><th>Confidence</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+            '<p class="small xc-meta-muted">Approving a suggestion applies the EPG mapping and locks it as a manual override so refreshes will never overwrite it.</p>' +
+                '<div class="table-responsive"><table class="xc-table"><thead><tr><th>Channel</th><th>Suggested XMLTV Match</th><th>Confidence</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     footer.innerHTML =
-        '<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>' +
-            (keys.length > 0 ? '<button type="button" class="btn btn-success" onclick="sendEpgSuggestion(\'approve_all\', \'\')"><i class="fas fa-check-double"></i> Approve All</button>' : '');
+        '<button type="button" class="xc-btn xc-btn-cancel" data-bs-dismiss="modal">Close</button>' +
+            (keys.length > 0 ? '<button type="button" class="xc-btn xc-btn-primary" onclick="sendEpgSuggestion(\'approve_all\', \'\')"><i class="fas fa-check-double"></i> Approve All</button>' : '');
     showElement("popup", true);
 }
 function sendEpgSuggestion(action, xepgID) {
@@ -469,19 +505,19 @@ function renderEpgPriorityModal() {
         if (xmltvFiles[baseId] && xmltvFiles[baseId]["name"]) {
             label = xmltvFiles[baseId]["name"] + " (" + item + ")";
         }
-        return '<li class="list-group-item list-group-item-dark d-flex justify-content-between align-items-center">' +
-            '<span><span class="badge bg-primary me-2">#' + (idx + 1) + '</span>' + escapeHtmlXtream(label) + '</span>' +
-            '<div>' +
-            '<button class="btn btn-sm btn-outline-light me-1" ' + (idx === 0 ? 'disabled' : '') + ' onclick="moveEpgPriority(' + idx + ', -1)"><i class="fas fa-arrow-up"></i></button>' +
-            '<button class="btn btn-sm btn-outline-light" ' + (idx === EPG_PRIORITY_LIST.length - 1 ? 'disabled' : '') + ' onclick="moveEpgPriority(' + idx + ', 1)"><i class="fas fa-arrow-down"></i></button>' +
+        return '<li class="xc-priority-item">' +
+            '<span><span class="xc-badge xc-badge-accent me-2">#' + (idx + 1) + '</span>' + escapeHtmlXtream(label) + '</span>' +
+            '<div class="d-flex gap-1">' +
+            '<button type="button" class="xc-btn xc-btn-sm" ' + (idx === 0 ? 'disabled' : '') + ' onclick="moveEpgPriority(' + idx + ', -1)"><i class="fas fa-arrow-up"></i></button>' +
+            '<button type="button" class="xc-btn xc-btn-sm" ' + (idx === EPG_PRIORITY_LIST.length - 1 ? 'disabled' : '') + ' onclick="moveEpgPriority(' + idx + ', 1)"><i class="fas fa-arrow-down"></i></button>' +
             '</div>' +
             '</li>';
     }).join("");
-    body.innerHTML = '<p class="small text-muted">Sources are evaluated top-to-bottom. If a matched channel has 0 upcoming programs, Threadfin automatically falls back to the next source.</p>' +
-        '<ul class="list-group">' + rows + '</ul>';
+    body.innerHTML = '<p class="small xc-meta-muted">Sources are evaluated top-to-bottom. If a matched channel has 0 upcoming programs, Threadfin automatically falls back to the next source.</p>' +
+        '<ul class="xc-priority-list">' + rows + '</ul>';
     footer.innerHTML =
-        '<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>' +
-            '<button type="button" class="btn btn-primary" onclick="saveEpgSourcePriority()">Save Priority &amp; Re-Map</button>';
+        '<button type="button" class="xc-btn xc-btn-cancel" data-bs-dismiss="modal">Cancel</button>' +
+            '<button type="button" class="xc-btn xc-btn-primary" onclick="saveEpgSourcePriority()">Save Priority &amp; Re-Map</button>';
 }
 function moveEpgPriority(idx, delta) {
     var target = idx + delta;
@@ -513,25 +549,25 @@ function renderWebhooksModal() {
     header.innerHTML = '<h4 class="modal-title">Xtream Provider Alert Webhooks</h4>' +
         '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>';
     var listHtml = WEBHOOKS_DRAFT.map(function (wh, idx) {
-        return '<div class="border border-secondary rounded p-2 mb-2">' +
+        return '<div class="xc-webhook-row xc-form">' +
             '<div class="row g-2 align-items-center">' +
-            '<div class="col-md-3"><input class="form-control form-control-sm" placeholder="Name" value="' + escapeHtmlXtream(wh.name) + '" onchange="WEBHOOKS_DRAFT[' + idx + '].name=this.value"></div>' +
-            '<div class="col-md-2"><select class="form-select form-select-sm" onchange="WEBHOOKS_DRAFT[' + idx + '].type=this.value"><option value="discord"' + (wh.type === 'discord' ? ' selected' : '') + '>Discord</option><option value="generic"' + (wh.type !== 'discord' ? ' selected' : '') + '>Generic JSON</option></select></div>' +
-            '<div class="col-md-5"><input class="form-control form-control-sm" placeholder="https://discord.com/api/webhooks/..." value="' + escapeHtmlXtream(wh.url) + '" onchange="WEBHOOKS_DRAFT[' + idx + '].url=this.value"></div>' +
-            '<div class="col-md-2 text-end">' +
-            '<input type="checkbox" class="form-check-input me-2"' + (wh.enabled ? ' checked' : '') + ' onchange="WEBHOOKS_DRAFT[' + idx + '].enabled=this.checked">' +
-            '<button class="btn btn-sm btn-outline-danger" onclick="WEBHOOKS_DRAFT.splice(' + idx + ',1);renderWebhooksModal();"><i class="fas fa-trash"></i></button>' +
+            '<div class="col-md-3"><input type="text" placeholder="Name" value="' + escapeHtmlXtream(wh.name) + '" onchange="WEBHOOKS_DRAFT[' + idx + '].name=this.value"></div>' +
+            '<div class="col-md-2"><select onchange="WEBHOOKS_DRAFT[' + idx + '].type=this.value"><option value="discord"' + (wh.type === 'discord' ? ' selected' : '') + '>Discord</option><option value="generic"' + (wh.type !== 'discord' ? ' selected' : '') + '>Generic JSON</option></select></div>' +
+            '<div class="col-md-5"><input type="text" placeholder="https://discord.com/api/webhooks/..." value="' + escapeHtmlXtream(wh.url) + '" onchange="WEBHOOKS_DRAFT[' + idx + '].url=this.value"></div>' +
+            '<div class="col-md-2 d-flex align-items-center justify-content-end gap-2">' +
+            '<input type="checkbox" class="xc-checkbox"' + (wh.enabled ? ' checked' : '') + ' onchange="WEBHOOKS_DRAFT[' + idx + '].enabled=this.checked">' +
+            '<button type="button" class="xc-btn xc-btn-sm xc-btn-danger" onclick="WEBHOOKS_DRAFT.splice(' + idx + ',1);renderWebhooksModal();"><i class="fas fa-trash"></i></button>' +
             '</div>' +
             '</div>' +
             '</div>';
     }).join("");
     body.innerHTML =
-        '<p class="small text-muted">Receive alerts when an Xtream provider expires, nears expiration, hits max connections, errors out, or recovers.</p>' +
+        '<p class="small xc-meta-muted">Receive alerts when an Xtream provider expires, nears expiration, hits max connections, errors out, or recovers.</p>' +
             listHtml +
-            '<button class="btn btn-sm btn-outline-info mt-2" onclick="addWebhookDraft()"><i class="fas fa-plus"></i> Add Webhook</button>';
+            '<button type="button" class="xc-btn xc-btn-sm mt-2" onclick="addWebhookDraft()"><i class="fas fa-plus"></i> Add Webhook</button>';
     footer.innerHTML =
-        '<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>' +
-            '<button type="button" class="btn btn-primary" onclick="saveWebhooksDraft()">Save Webhooks</button>';
+        '<button type="button" class="xc-btn xc-btn-cancel" data-bs-dismiss="modal">Cancel</button>' +
+            '<button type="button" class="xc-btn xc-btn-primary" onclick="saveWebhooksDraft()">Save Webhooks</button>';
 }
 function addWebhookDraft() {
     WEBHOOKS_DRAFT.push({
@@ -548,31 +584,31 @@ function saveWebhooksDraft() {
     var srv = new Server("saveWebhooks");
     srv.request({ webhooks: WEBHOOKS_DRAFT });
 }
-// Helper for mapping table badges
+// Helper for mapping table badges (styled with Threadfin's native dark/cyan/green/gold palette)
 function formatMappingSourceBadge(ch) {
     var parts = [];
     var src = ch["x-mapping-source"] || "";
     if (src === "manual" || ch["x-mapping-locked"]) {
-        parts.push('<span class="badge bg-warning text-dark ms-1" title="Manual override locked">Manual</span>');
+        parts.push('<span class="xc-badge xc-badge-warn ms-1" title="Manual override locked">Manual</span>');
     }
     else if (src === "epg_channel_id") {
-        parts.push('<span class="badge bg-success ms-1">EPG ID</span>');
+        parts.push('<span class="xc-badge xc-badge-active ms-1">EPG ID</span>');
     }
     else if (src === "tvg_id") {
-        parts.push('<span class="badge bg-info text-dark ms-1">TVG-ID</span>');
+        parts.push('<span class="xc-badge xc-badge-accent ms-1">TVG-ID</span>');
     }
     else if (src === "exact_name") {
-        parts.push('<span class="badge bg-primary ms-1">Name</span>');
+        parts.push('<span class="xc-badge xc-badge-accent ms-1">Name</span>');
     }
     else if (src === "fuzzy") {
         var pct = Math.round((ch["x-mapping-confidence"] || 0) * 100);
-        parts.push('<span class="badge bg-secondary ms-1">Fuzzy ' + pct + '%</span>');
+        parts.push('<span class="xc-badge ms-1">Fuzzy ' + pct + '%</span>');
     }
     if (ch["backup_streams"] && ch["backup_streams"].length > 0) {
-        parts.push('<span class="badge bg-dark border border-info text-info ms-1" title="Automatic multi-provider failover">+' + ch["backup_streams"].length + ' failover</span>');
+        parts.push('<span class="xc-badge xc-badge-accent ms-1" title="Automatic multi-provider failover">+' + ch["backup_streams"].length + ' failover</span>');
     }
     if (ch["xtream.tv.archive"] == 1) {
-        parts.push('<span class="badge bg-dark border border-secondary ms-1" title="Catch-up available">Catch-up</span>');
+        parts.push('<span class="xc-badge ms-1" title="Catch-up available">Catch-up</span>');
     }
     return parts.join("");
 }

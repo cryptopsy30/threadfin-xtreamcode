@@ -906,21 +906,15 @@ class ShowContent extends Content {
         interaction.appendChild(input)
 
         var reviewCount = SERVER && SERVER["epgReviewQueue"] ? getObjKeys(SERVER["epgReviewQueue"]).length : 0
-        var reviewBtn = document.createElement("button")
-        reviewBtn.className = reviewCount > 0 ? "btn btn-warning btn-sm ms-2" : "btn btn-outline-secondary btn-sm ms-2"
-        reviewBtn.innerHTML = 'EPG Review (' + reviewCount + ')'
+        var reviewBtn = this.createInput("button", menuKey, "EPG Review (" + reviewCount + ")")
         reviewBtn.setAttribute("onclick", "javascript: openEpgReviewQueueModal()")
         interaction.appendChild(reviewBtn)
 
-        var prioBtn = document.createElement("button")
-        prioBtn.className = "btn btn-outline-info btn-sm ms-2"
-        prioBtn.innerHTML = 'EPG Source Priority'
+        var prioBtn = this.createInput("button", menuKey, "EPG Source Priority")
         prioBtn.setAttribute("onclick", "javascript: openEpgSourcePriorityModal()")
         interaction.appendChild(prioBtn)
 
-        var remapBtn = document.createElement("button")
-        remapBtn.className = "btn btn-outline-light btn-sm ms-2"
-        remapBtn.innerHTML = 'Re-run Auto-Map'
+        var remapBtn = this.createInput("button", menuKey, "Re-run Auto-Map")
         remapBtn.setAttribute("onclick", 'javascript: (new Server("rerunEpgAutoMap")).request({})')
         interaction.appendChild(remapBtn)
         break;
@@ -938,9 +932,7 @@ class ShowContent extends Content {
         input.setAttribute("onclick", 'javascript: restore();')
         interaction.appendChild(input)
 
-        var whBtn = document.createElement("button")
-        whBtn.className = "btn btn-outline-info btn-sm ms-2"
-        whBtn.innerHTML = 'Xtream Webhooks'
+        var whBtn = this.createInput("button", menuKey, "Xtream Webhooks")
         whBtn.setAttribute("onclick", 'javascript: openWebhooksModal();')
         interaction.appendChild(whBtn)
 
