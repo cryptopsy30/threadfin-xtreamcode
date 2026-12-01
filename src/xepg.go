@@ -130,43 +130,38 @@ func buildXEPG(background bool) {
 			createXMLTVFile()
 			createM3UFile()
 
-			// Exit maintenance before long file generation to keep UI responsive
+			// Exit maintenance before optional background image caching to keep UI responsive
 			System.ScanInProgress = 0
 
-			go func() {
+			if Settings.CacheImages && System.ImageCachingInProgress == 0 {
+				go func() {
+					systemMutex.Lock()
+					System.ImageCachingInProgress = 1
+					systemMutex.Unlock()
 
-				if Settings.CacheImages && System.ImageCachingInProgress == 0 {
+					showInfo(fmt.Sprintf("Image Caching:Images are cached (%d)", len(Data.Cache.Images.Queue)))
 
-					go func() {
+					Data.Cache.Images.Image.Caching()
+					Data.Cache.Images.Image.Remove()
+					showInfo("Image Caching:Done")
 
-						systemMutex.Lock()
-						System.ImageCachingInProgress = 1
-						systemMutex.Unlock()
+					createXMLTVFile()
+					createM3UFile()
 
-						showInfo(fmt.Sprintf("Image Caching:Images are cached (%d)", len(Data.Cache.Images.Queue)))
+					systemMutex.Lock()
+					System.ImageCachingInProgress = 0
+					systemMutex.Unlock()
 
-						Data.Cache.Images.Image.Caching()
-						Data.Cache.Images.Image.Remove()
-						showInfo("Image Caching:Done")
+					showInfo("XEPG:" + fmt.Sprintf("Ready to use"))
 
-						createXMLTVFile()
-						createM3UFile()
-
-						systemMutex.Lock()
-						System.ImageCachingInProgress = 0
-						systemMutex.Unlock()
-
-					}()
-
-				}
-
+					// Cache löschen
+					Data.Cache.XMLTV = make(map[string]XMLTV)
+					runtime.GC()
+				}()
+			} else {
 				showInfo("XEPG:" + fmt.Sprintf("Ready to use"))
-
-				// Cache löschen
 				Data.Cache.XMLTV = make(map[string]XMLTV)
-				runtime.GC()
-
-			}()
+			}
 
 		}
 
@@ -230,6 +225,7 @@ func updateXEPG(background bool) {
 func createXEPGMapping() {
 	Data.XMLTV.Files = getLocalProviderFiles("xmltv")
 	Data.XMLTV.Mapping = make(map[string]interface{})
+	currentEPGMatchIndex = &EPGMatchIndex{Sources: make(map[string]*XMLTVSourceIndex)}
 
 	var tmpMap = make(map[string]interface{})
 
@@ -292,6 +288,7 @@ func createXEPGMapping() {
 
 				tmpMap[getFilenameFromPath(file)] = xmltvMap
 				Data.XMLTV.Mapping[getFilenameFromPath(file)] = xmltvMap
+				currentEPGMatchIndex.Sources[getFilenameFromPath(file)] = IndexXMLTVSource(getFilenameFromPath(file), &xmltv, time.Now())
 
 			}
 
@@ -573,8 +570,16 @@ func createXEPGDatabase() (err error) {
 			// Don't overwrite XChannelID/TvgChno for existing channels
 			// User's manual channel number settings should be respected
 
-			// Always update streaming URL
+			// Always update streaming URL and Xtream metadata
 			xepgChannel.URL = m3uChannel.URL
+			if m3uChannel.XtreamProviderID != "" {
+				xepgChannel.XtreamProviderID = m3uChannel.XtreamProviderID
+				xepgChannel.XtreamStreamID, _ = strconv.Atoi(m3uChannel.XtreamStreamID)
+				xepgChannel.XtreamEPGChannelID = m3uChannel.XtreamEPGChannelID
+				xepgChannel.XtreamCategoryID = m3uChannel.XtreamCategoryID
+				xepgChannel.XtreamTVArchive, _ = strconv.Atoi(m3uChannel.XtreamTVArchive)
+				xepgChannel.XtreamTVArchiveDuration, _ = strconv.Atoi(m3uChannel.XtreamTVArchiveDuration)
+			}
 
 			// Update Live Event status
 			if m3uChannel.LiveEvent == "true" {
@@ -658,57 +663,43 @@ func createXEPGDatabase() (err error) {
 			newChannel.TvgName = m3uChannel.TvgName
 			newChannel.URL = m3uChannel.URL
 			newChannel.Live, _ = strconv.ParseBool(m3uChannel.LiveEvent)
+			if m3uChannel.XtreamProviderID != "" {
+				newChannel.XtreamProviderID = m3uChannel.XtreamProviderID
+				newChannel.XtreamStreamID, _ = strconv.Atoi(m3uChannel.XtreamStreamID)
+				newChannel.XtreamEPGChannelID = m3uChannel.XtreamEPGChannelID
+				newChannel.XtreamCategoryID = m3uChannel.XtreamCategoryID
+				newChannel.XtreamTVArchive, _ = strconv.Atoi(m3uChannel.XtreamTVArchive)
+				newChannel.XtreamTVArchiveDuration, _ = strconv.Atoi(m3uChannel.XtreamTVArchiveDuration)
+			}
+			newChannel.XEPG = xepg
+			newChannel.XName = m3uChannel.Name
+			newChannel.XGroupTitle = m3uChannel.GroupTitle
 
-			for file, xmltvChannels := range Data.XMLTV.Mapping {
-				channelsMap, ok := xmltvChannels.(map[string]interface{})
-				if !ok {
-					continue
+			// Apply filter category if matching
+			for _, filter := range filters {
+				if newChannel.GroupTitle == filter.Filter {
+					newChannel.XCategory = filter.Category
 				}
-				if channel, ok := channelsMap[m3uChannel.TvgID]; ok {
-					filters := []FilterStruct{}
-					for _, filter := range Settings.Filter {
-						filter_json, _ := json.Marshal(filter)
-						f := FilterStruct{}
-						json.Unmarshal(filter_json, &f)
-						filters = append(filters, f)
-					}
-					for _, filter := range filters {
-						if newChannel.GroupTitle == filter.Filter {
-							category := &Category{}
-							category.Value = filter.Category
-							category.Lang = "en"
-							newChannel.XCategory = filter.Category
-						}
-					}
+			}
 
-					chmap, okk := channel.(map[string]interface{})
-					if !okk {
-						continue
-					}
-
-					if channelID, ok := chmap["id"].(string); ok {
-						newChannel.XmltvFile = file
-						newChannel.XMapping = channelID
-						newChannel.XActive = true
-						if newChannel.Live {
-							showInfo(fmt.Sprintf("XEPG:New live channel created (active): %s (%s)", newChannel.Name, newChannel.XGroupTitle))
-						} else {
-							showInfo(fmt.Sprintf("XEPG:New channel created (active): %s (%s)", newChannel.Name, newChannel.XGroupTitle))
-						}
-
-						// Falls in der XMLTV Datei ein Logo existiert, wird dieses verwendet. Falls nicht, dann das Logo aus der M3U Datei
-						/*if icon, ok := chmap["icon"].(string); ok {
-							if len(icon) > 0 {
-								newChannel.TvgLogo = icon
-							}
-						}*/
-
-						break
-
-					}
-
+			// Intelligent 5-tier EPG matching with source priority and zero-program fallback
+			if matchRes := currentEPGMatchIndex.MatchChannel(newChannel); matchRes.Matched {
+				newChannel.XmltvFile = matchRes.XMLTVFile
+				newChannel.XMapping = matchRes.XMLTVID
+				newChannel.XMappingSource = matchRes.Source
+				newChannel.XMappingConfidence = matchRes.Confidence
+				newChannel.XActive = true
+				if newChannel.Live {
+					showInfo(fmt.Sprintf("XEPG:New live channel created (active, %s): %s (%s)", matchRes.Source, newChannel.Name, newChannel.XGroupTitle))
+				} else {
+					showInfo(fmt.Sprintf("XEPG:New channel created (active, %s): %s (%s)", matchRes.Source, newChannel.Name, newChannel.XGroupTitle))
 				}
-
+			} else if matchRes.Suggestion != nil {
+				if Data.EpgReviewQueue == nil {
+					Data.EpgReviewQueue = make(map[string]EpgReviewSuggestion)
+				}
+				matchRes.Suggestion.XEPGID = xepg
+				Data.EpgReviewQueue[xepg] = *matchRes.Suggestion
 			}
 
 			programData, _ := getProgramData(newChannel)
@@ -753,6 +744,7 @@ func createXEPGDatabase() (err error) {
 // Kanäle automatisch zuordnen und das Mapping überprüfen
 func mapping() (err error) {
 	showInfo("XEPG:" + "Map channels")
+	Data.EpgReviewQueue = make(map[string]EpgReviewSuggestion)
 
 	for xepg, dxc := range Data.XEPG.Channels {
 
@@ -796,63 +788,40 @@ func mapping() (err error) {
 			}
 		}
 
-		// Automatische Mapping für neue Kanäle. Wird nur ausgeführt, wenn der Kanal deaktiviert ist und keine XMLTV Datei und kein XMLTV Kanal zugeordnet ist.
-		if !xepgChannel.XActive {
-			// Werte kann "-" sein, deswegen len < 1
-			if len(xepgChannel.XmltvFile) < 1 {
+		// Intelligent 5-tier auto-mapping & fallback for non-manually-locked channels.
+		// Manual overrides (XMappingLocked || XMappingSource == "manual") are NEVER silently overwritten.
+		if !xepgChannel.XMappingLocked && xepgChannel.XMappingSource != "manual" {
+			needsRematch := len(xepgChannel.XmltvFile) < 1 || xepgChannel.XmltvFile == "-" || xepgChannel.XMapping == "" || xepgChannel.XMapping == "-"
+			if !needsRematch && xepgChannel.XmltvFile != "Threadfin Dummy" {
+				// Also re-evaluate if currently mapped XMLTV source disappeared or has 0 upcoming programs
+				if src, ok := currentEPGMatchIndex.Sources[xepgChannel.XmltvFile]; !ok {
+					needsRematch = true
+				} else if cand, ok := src.ChannelsByLowerID[strings.ToLower(strings.TrimSpace(xepgChannel.XMapping))]; !ok || cand.UpcomingPrograms == 0 {
+					needsRematch = true
+				}
+			}
 
-				var tvgID = xepgChannel.TvgID
-
-				xepgChannel.XmltvFile = "-"
-				xepgChannel.XMapping = "-"
-
-				Data.XEPG.Channels[xepg] = xepgChannel
-				for file, xmltvChannels := range Data.XMLTV.Mapping {
-					channelsMap, ok := xmltvChannels.(map[string]interface{})
-					if !ok {
-						continue
+			if needsRematch {
+				matchRes := currentEPGMatchIndex.MatchChannel(xepgChannel)
+				if matchRes.Matched {
+					xepgChannel.XmltvFile = matchRes.XMLTVFile
+					xepgChannel.XMapping = matchRes.XMLTVID
+					xepgChannel.XMappingSource = matchRes.Source
+					xepgChannel.XMappingConfidence = matchRes.Confidence
+					if !xepgChannel.XActive {
+						xepgChannel.XActive = true
 					}
-					if channel, ok := channelsMap[tvgID]; ok {
-
-						filters := []FilterStruct{}
-						for _, filter := range Settings.Filter {
-							filter_json, _ := json.Marshal(filter)
-							f := FilterStruct{}
-							json.Unmarshal(filter_json, &f)
-							filters = append(filters, f)
-						}
-						for _, filter := range filters {
-							if xepgChannel.GroupTitle == filter.Filter {
-								category := &Category{}
-								category.Value = filter.Category
-								category.Lang = "en"
-								xepgChannel.XCategory = filter.Category
-							}
-						}
-
-						chmap, okk := channel.(map[string]interface{})
-						if !okk {
-							continue
-						}
-
-						if channelID, ok := chmap["id"].(string); ok {
-							xepgChannel.XmltvFile = file
-							xepgChannel.XMapping = channelID
-
-							// Falls in der XMLTV Datei ein Logo existiert, wird dieses verwendet. Falls nicht, dann das Logo aus der M3U Datei
-							/*if icon, ok := chmap["icon"].(string); ok {
-								if len(icon) > 0 {
-									xepgChannel.TvgLogo = icon
-								}
-							}*/
-
-							Data.XEPG.Channels[xepg] = xepgChannel
-							break
-
-						}
-
+					Data.XEPG.Channels[xepg] = xepgChannel
+				} else {
+					if len(xepgChannel.XmltvFile) < 1 {
+						xepgChannel.XmltvFile = "-"
+						xepgChannel.XMapping = "-"
+						Data.XEPG.Channels[xepg] = xepgChannel
 					}
-
+					if matchRes.Suggestion != nil {
+						matchRes.Suggestion.XEPGID = xepg
+						Data.EpgReviewQueue[xepg] = *matchRes.Suggestion
+					}
 				}
 			}
 		}
@@ -935,6 +904,8 @@ func mapping() (err error) {
 
 	}
 
+	AutoGroupMultiProviderFailover()
+	saveEpgReviewQueue()
 	err = saveMapToJSONFile(System.File.XEPG, Data.XEPG.Channels)
 	if err != nil {
 		return

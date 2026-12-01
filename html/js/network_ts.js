@@ -61,6 +61,12 @@ class Server {
                     }
                 }
             }
+            if (response.hasOwnProperty("xtreamTest")) {
+                if (typeof window.onXtreamTestResponse === "function") {
+                    window.onXtreamTestResponse(response["xtreamTest"]);
+                }
+                return;
+            }
             if (response.hasOwnProperty("logoURL")) {
                 var div = document.getElementById("channel-icon");
                 div.value = response["logoURL"];

@@ -37,6 +37,8 @@ type ThisStream struct {
 	BackupChannel1   *BackupStream
 	BackupChannel2   *BackupStream
 	BackupChannel3   *BackupStream
+	BackupStreams    []BackupStream
+	UserAgent        string
 
 	Segment []Segment
 

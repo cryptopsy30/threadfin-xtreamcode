@@ -13,6 +13,7 @@ func InitMaintenance() (err error) {
 	System.TimeForAutoUpdate = fmt.Sprintf("0%d%d", randomTime(0, 2), randomTime(10, 59))
 
 	go maintenance()
+	StartXtreamHealthMonitor()
 
 	return
 }
@@ -42,6 +43,7 @@ func maintenance() {
 					// Playlist und XMLTV Dateien aktualisieren
 					getProviderData("m3u", "")
 					getProviderData("hdhr", "")
+					SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
 
 					if Settings.EpgSource == "XEPG" {
 						getProviderData("xmltv", "")
@@ -68,6 +70,9 @@ func maintenance() {
 
 			}
 
+			// Per-provider custom refresh intervals for Xtream providers
+			runDuePerProviderXtreamRefreshes(t)
+
 			// Update Threadfin (Binary)
 			systemMutex.Lock()
 			if System.TimeForAutoUpdate == t.Format("1504") {
@@ -84,8 +89,6 @@ func maintenance() {
 		time.Sleep(60 * time.Second)
 
 	}
-
-	return
 }
 
 func randomTime(min, max int) int {

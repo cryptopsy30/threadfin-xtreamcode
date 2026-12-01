@@ -521,6 +521,32 @@ func saveXEpgMapping(request RequestStruct) (err error) {
 		return
 	}
 
+	// Lock any channel whose XMLTV file or channel ID was modified manually by the user
+	for xepgID, incoming := range request.EpgMapping {
+		inMap, ok := incoming.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		var prev XEPGChannelStruct
+		hadPrev := false
+		if existing, exists := Data.XEPG.Channels[xepgID]; exists {
+			if json.Unmarshal([]byte(mapToJSON(existing)), &prev) == nil {
+				hadPrev = true
+			}
+		}
+		newFile, _ := inMap["x-xmltv-file"].(string)
+		newMap, _ := inMap["x-mapping"].(string)
+		if hadPrev && (newFile != prev.XmltvFile || newMap != prev.XMapping) {
+			inMap["x-mapping-source"] = "manual"
+			inMap["x-mapping-confidence"] = 1.0
+			inMap["x-mapping-locked"] = true
+			if Data.EpgReviewQueue != nil {
+				delete(Data.EpgReviewQueue, xepgID)
+			}
+		}
+	}
+	saveEpgReviewQueue()
+
 	err = saveMapToJSONFile(System.File.XEPG, request.EpgMapping)
 	if err != nil {
 		return err
@@ -808,7 +834,7 @@ func buildDatabaseDVR() (err error) {
 	Data.StreamPreviewUI.Active = []string{}
 	Data.StreamPreviewUI.Inactive = []string{}
 
-	var availableFileTypes = []string{"m3u", "hdhr"}
+	var availableFileTypes = []string{"m3u", "hdhr", "xtream"}
 
 	var tmpGroupsM3U = make(map[string]int64)
 
@@ -829,6 +855,9 @@ func buildDatabaseDVR() (err error) {
 			var compatibility = make(map[string]int)
 
 			var id = strings.TrimSuffix(getFilenameFromPath(i), path.Ext(getFilenameFromPath(i)))
+			if fileType == "xtream" {
+				id = strings.TrimSuffix(getFilenameFromPath(i), ".xtream.json")
+			}
 			var playlistName = getProviderParameter(id, fileType, "name")
 
 			switch fileType {
@@ -837,6 +866,8 @@ func buildDatabaseDVR() (err error) {
 				channels, err = parsePlaylist(i, fileType)
 			case "hdhr":
 				channels, err = parsePlaylist(i, fileType)
+			case "xtream":
+				channels, err = parseXtreamPlaylist(i)
 
 			}
 
@@ -896,7 +927,7 @@ func buildDatabaseDVR() (err error) {
 				var preview string
 				var status bool
 
-				if Settings.IgnoreFilters {
+				if Settings.IgnoreFilters || (fileType == "xtream" && len(Data.Filter) == 0) {
 					status = true
 				} else {
 					var liveEvent bool
@@ -1013,6 +1044,15 @@ func getLocalProviderFiles(fileType string) (localFiles []string) {
 		fileExtension = ".xml"
 		dataMap = Settings.Files.XMLTV
 
+	case "xtream":
+		for _, id := range sortedXtreamProviderIDs() {
+			p := Settings.Files.Xtream[id]
+			if p != nil && p.Enabled && p.ImportLive {
+				localFiles = append(localFiles, xtreamLiveCachePath(id))
+			}
+		}
+		return
+
 	}
 
 	for dataID := range dataMap {
@@ -1036,6 +1076,25 @@ func getProviderParameter(id, fileType, key string) (s string) {
 
 	case "xmltv":
 		dataMap = Settings.Files.XMLTV
+
+	case "xtream":
+		if p, ok := Settings.Files.Xtream[id]; ok && p != nil {
+			switch key {
+			case "name":
+				return p.Name
+			case "tuner":
+				return strconv.Itoa(EffectiveXtreamMaxConnections(p))
+			case "http_proxy.ip":
+				return p.HttpProxyIP
+			case "http_proxy.port":
+				return p.HttpProxyPort
+			case "buffer":
+				return p.Buffer
+			case "user_agent":
+				return p.UserAgent
+			}
+		}
+		return
 	}
 
 	if data, ok := dataMap[id].(map[string]interface{}); ok {
@@ -1067,6 +1126,9 @@ func setProviderCompatibility(id, fileType string, compatibility map[string]int)
 
 	case "xmltv":
 		dataMap = Settings.Files.XMLTV
+
+	case "xtream":
+		return
 	}
 
 	if data, ok := dataMap[id].(map[string]interface{}); ok {

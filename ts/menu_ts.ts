@@ -517,7 +517,11 @@ class Content {
             if (value.length > 20) {
               value = data[key]["x-mapping"].substring(0, 20) + "..."
             }
-            cell.value = value
+            if (typeof (window as any).formatMappingSourceBadge === "function") {
+              cell.value = value + (window as any).formatMappingSourceBadge(data[key])
+            } else {
+              cell.value = value
+            }
             var td = cell.createCell()
             td.setAttribute('onclick', 'javascript: openPopUp("mapping", this)')
             td.id = key
@@ -665,7 +669,11 @@ class Content {
             if (value.length > 20) {
               value = data[key]["x-mapping"].substring(0, 20) + "..."
             }
-            cell.value = value
+            if (typeof (window as any).formatMappingSourceBadge === "function") {
+              cell.value = value + (window as any).formatMappingSourceBadge(data[key])
+            } else {
+              cell.value = value
+            }
             var td = cell.createCell()
             td.setAttribute('onclick', 'javascript: openPopUp("mapping", this)')
             td.id = key
@@ -837,6 +845,12 @@ class ShowContent extends Content {
     doc.appendChild(div)
     var interaction = document.getElementById(this.interactionID)
     switch (menuKey) {
+      case "xtream":
+        if (typeof (window as any).renderXtreamMenu === "function") {
+          (window as any).renderXtreamMenu(doc, interaction)
+        }
+        return
+
       case "playlist":
         var input = this.createInput("button", menuKey, "{{.button.new}}")
         input.setAttribute("id", "-")
@@ -890,6 +904,25 @@ class ShowContent extends Content {
         input.className = "search"
         input.setAttribute("onchange", 'javascript: searchInMapping()')
         interaction.appendChild(input)
+
+        var reviewCount = SERVER && SERVER["epgReviewQueue"] ? getObjKeys(SERVER["epgReviewQueue"]).length : 0
+        var reviewBtn = document.createElement("button")
+        reviewBtn.className = reviewCount > 0 ? "btn btn-warning btn-sm ms-2" : "btn btn-outline-secondary btn-sm ms-2"
+        reviewBtn.innerHTML = 'EPG Review (' + reviewCount + ')'
+        reviewBtn.setAttribute("onclick", "javascript: openEpgReviewQueueModal()")
+        interaction.appendChild(reviewBtn)
+
+        var prioBtn = document.createElement("button")
+        prioBtn.className = "btn btn-outline-info btn-sm ms-2"
+        prioBtn.innerHTML = 'EPG Source Priority'
+        prioBtn.setAttribute("onclick", "javascript: openEpgSourcePriorityModal()")
+        interaction.appendChild(prioBtn)
+
+        var remapBtn = document.createElement("button")
+        remapBtn.className = "btn btn-outline-light btn-sm ms-2"
+        remapBtn.innerHTML = 'Re-run Auto-Map'
+        remapBtn.setAttribute("onclick", 'javascript: (new Server("rerunEpgAutoMap")).request({})')
+        interaction.appendChild(remapBtn)
         break;
 
       case "settings":
@@ -904,6 +937,12 @@ class ShowContent extends Content {
         var input = this.createInput("button", menuKey, "{{.button.restore}}")
         input.setAttribute("onclick", 'javascript: restore();')
         interaction.appendChild(input)
+
+        var whBtn = document.createElement("button")
+        whBtn.className = "btn btn-outline-info btn-sm ms-2"
+        whBtn.innerHTML = 'Xtream Webhooks'
+        whBtn.setAttribute("onclick", 'javascript: openWebhooksModal();')
+        interaction.appendChild(whBtn)
 
         var wrapper = document.createElement("DIV")
         wrapper.setAttribute("id", "box-wrapper")
@@ -2308,6 +2347,13 @@ class XMLTVFile {
 function getValueFromProviderFile(file: string, fileType, key) {
 
   if (file == "Threadfin Dummy") {
+    return file
+  }
+
+  if (file && file.indexOf("XC") == 0) {
+    if (SERVER["settings"]["files"]["xtream"] && SERVER["settings"]["files"]["xtream"].hasOwnProperty(file)) {
+      return SERVER["settings"]["files"]["xtream"][file][key]
+    }
     return file
   }
 

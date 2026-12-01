@@ -18,6 +18,8 @@ func showInfo(str string) {
 		return
 	}
 
+	str = RedactSecrets(str)
+
 	var max = 23
 	var msg = strings.SplitN(str, ":", 2)
 	var length = len(msg[0])
@@ -50,6 +52,8 @@ func showDebug(str string, level int) {
 		return
 	}
 
+	str = RedactSecrets(str)
+
 	var max = 23
 	var msg = strings.SplitN(str, ":", 2)
 	var length = len(msg[0])
@@ -80,6 +84,7 @@ func showDebug(str string, level int) {
 
 func showHighlight(str string) {
 
+	str = RedactSecrets(str)
 	var max = 23
 	var msg = strings.SplitN(str, ":", 2)
 	var length = len(msg[0])
@@ -138,7 +143,11 @@ func ShowError(err error, errCode int) {
 	var mutex = sync.RWMutex{}
 
 	var errMsg = getErrMsg(errCode)
-	var logMsg = fmt.Sprintf("[%s] [ERROR] %s (%s) - EC: %d", System.Name, err, errMsg, errCode)
+	var errText = ""
+	if err != nil {
+		errText = RedactSecrets(err.Error())
+	}
+	var logMsg = fmt.Sprintf("[%s] [ERROR] %s (%s) - EC: %d", System.Name, errText, errMsg, errCode)
 
 	printLogOnScreen(logMsg, "error")
 

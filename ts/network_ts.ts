@@ -93,6 +93,13 @@ class Server {
       }
 
 
+      if (response.hasOwnProperty("xtreamTest")) {
+        if (typeof (window as any).onXtreamTestResponse === "function") {
+          (window as any).onXtreamTestResponse(response["xtreamTest"])
+        }
+        return
+      }
+
       if (response.hasOwnProperty("logoURL")) {
         var div = (document.getElementById("channel-icon") as HTMLInputElement)
         div.value = response["logoURL"]

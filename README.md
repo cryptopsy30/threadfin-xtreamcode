@@ -33,6 +33,17 @@ You can follow the old xTeVe documentation for now until I update it for Threadf
 
 ## Threadfin Features
 
+### Native Xtream Codes Support (Fork Extensions)
+* **Native Xtream Login**: Add IPTV providers with Server URL, Username, and Password — no manual M3U/XMLTV URL construction.
+* **Encrypted Credentials at Rest**: Passwords encrypted with AES-256-GCM using `THREADFIN_SECRET_KEY` (or an auto-generated `0600` `.threadfin.key` in config dir), masked in UI/API, redacted from all logs, and excluded from generated M3U/catch-up URLs.
+* **Pre-Import Category Picker**: Select specific Live TV, Movies (VOD), and Series categories before import (new upstream categories stay unselected unless "All" mode is enabled).
+* **5-Tier Intelligent EPG Mapping**: Exact `epg_channel_id` → exact `tvg-id` → normalized channel name (with region/number/timeshift guardrails) → fuzzy matching (`>= 90%` auto-applied, `70–89%` queued for one-click UI review) → locked manual override (never silently overwritten).
+* **EPG Source Priority & Zero-Program Fallback**: Configurable source priority list (`provider-own` + external XMLTVs + Dummy EPG), automatically falling back if a matched channel has 0 upcoming programs.
+* **Multi-Provider Deduplication & Automatic Failover**: Groups identical channels across multiple Xtream providers by priority, enforces per-provider `max_connections`, and fails over on startup errors, connection limits, expired accounts, or mid-stream drops.
+* **Movies (VOD) & Series**: Dedicated `/m3u/vod.m3u` and `/m3u/series.m3u` endpoints plus optional `.strm` library folder export (excluded from HDHomeRun/XEPG).
+* **Catch-Up (`tv_archive`)**: Standard M3U catch-up tags proxied through `/timeshift/xtream/...` with credentials hidden.
+* **Provider Health Monitoring & Alerts**: Periodic `player_api.php` health checks, Web UI status badges, `GET /api/xtream/health`, and Discord / generic JSON webhooks on account expiry, connection limits, errors, and recovery.
+
 * New Bootstrap based UI
 * RAM based buffer instead of File based
 

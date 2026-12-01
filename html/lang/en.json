@@ -1,6 +1,7 @@
 {
   "mainMenu": {
     "item": {
+      "xtream": "Xtream",
       "playlist": "Playlist",
       "pmsID": "PMS ID",
       "filter": "Filter",
@@ -12,6 +13,7 @@
       "logout": "Logout"
     },
     "headline": {
+      "xtream": "Xtream Codes IPTV providers",
       "playlist": "Local or remote playlists",
       "filter": "Filter playlist",
       "xmltv": "Local or remote XMLTV files",

@@ -213,6 +213,14 @@ func getProviderData(fileType, fileID string) (err error) {
 
 		default:
 
+			if strings.HasPrefix(fileSource, "xtream://") {
+				// Managed automatically by Xtream provider sync
+				if pid, ok := data["xtream.provider.id"].(string); ok && pid != "" {
+					err = SyncXtreamProvider(pid, false, true)
+				}
+				goto Done
+			}
+
 			if strings.Contains(fileSource, "http://") || strings.Contains(fileSource, "https://") {
 
 				// Laden vom Remote Server

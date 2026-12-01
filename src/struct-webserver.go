@@ -60,6 +60,11 @@ type RequestStruct struct {
 		Dummy                    *bool     `json:"dummy,omitempty"`
 		DummyChannel             *string   `json:"dummyChannel,omitempty"`
 		IgnoreFilters            *bool     `json:"ignoreFilters,omitempty"`
+		EpgSourcePriority        *[]string `json:"epg.source.priority,omitempty"`
+		EpgFuzzyAutoThreshold    *float64  `json:"epg.fuzzy.auto.threshold,omitempty"`
+		EpgFuzzyReviewThreshold  *float64  `json:"epg.fuzzy.review.threshold,omitempty"`
+		XtreamHealthIntervalMin  *int      `json:"xtream.health.interval.min,omitempty"`
+		Webhooks                 *[]WebhookConfig `json:"webhooks,omitempty"`
 	} `json:"settings,omitempty"`
 
 	// Upload Logo
@@ -85,6 +90,14 @@ type RequestStruct struct {
 
 	// Probe Url
 	ProbeURL string `json:"probeURL,omitempty"`
+
+	// Xtream Codes
+	XtreamTest        *XtreamTestRequest   `json:"xtreamTest,omitempty"`
+	XtreamSave        *XtreamSaveRequest   `json:"xtreamSave,omitempty"`
+	XtreamProviderID  string               `json:"xtreamProviderID,omitempty"`
+	EpgSuggestion     *EpgSuggestionAction `json:"epgSuggestion,omitempty"`
+	EpgSourcePriority []string             `json:"epgSourcePriority,omitempty"`
+	Webhooks          []WebhookConfig      `json:"webhooks,omitempty"`
 }
 
 // ResponseStruct : Antworten an den Client (WEB)
@@ -141,7 +154,9 @@ type ResponseStruct struct {
 	XEPG                map[string]interface{} `json:"xepg,required"`
 	ProbeInfo           ProbeInfoStruct        `json:"probeInfo,omitempty"`
 
-	Notification map[string]Notification `json:"notification,omitempty"`
+	Notification   map[string]Notification        `json:"notification,omitempty"`
+	XtreamTest     *XtreamTestResponse            `json:"xtreamTest,omitempty"`
+	EpgReviewQueue map[string]EpgReviewSuggestion `json:"epgReviewQueue,omitempty"`
 }
 
 type ProbeInfoStruct struct {

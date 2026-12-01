@@ -93,6 +93,7 @@ func updateUrlsJson() {
 
 	getProviderData("m3u", "")
 	getProviderData("hdhr", "")
+	SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
 
 	if Settings.EpgSource == "XEPG" {
 		getProviderData("xmltv", "")
@@ -121,6 +122,7 @@ func loadSettings() (settings SettingsStruct, err error) {
 	dataMap["xmltv"] = make(map[string]interface{})
 	dataMap["m3u"] = make(map[string]interface{})
 	dataMap["hdhr"] = make(map[string]interface{})
+	dataMap["xtream"] = make(map[string]interface{})
 
 	defaults["api"] = false
 	defaults["authentication.api"] = false
@@ -169,6 +171,9 @@ func loadSettings() (settings SettingsStruct, err error) {
 		defaults["ThreadfinAutoUpdate"] = false
 	}
 	defaults["temp.path"] = System.Folder.Temp
+	defaults["epg.fuzzy.auto.threshold"] = 0.90
+	defaults["epg.fuzzy.review.threshold"] = 0.70
+	defaults["xtream.health.interval.min"] = 10
 
 	// Default Werte setzen
 	for key, value := range defaults {
@@ -179,6 +184,25 @@ func loadSettings() (settings SettingsStruct, err error) {
 	err = json.Unmarshal([]byte(mapToJSON(settingsMap)), &settings)
 	if err != nil {
 		return SettingsStruct{}, err
+	}
+	if settings.Files.Xtream == nil {
+		settings.Files.Xtream = make(map[string]*XtreamProviderConfig)
+	}
+	if settings.EpgFuzzyAutoThreshold <= 0 {
+		settings.EpgFuzzyAutoThreshold = 0.90
+	}
+	if settings.EpgFuzzyReviewThreshold <= 0 {
+		settings.EpgFuzzyReviewThreshold = 0.70
+	}
+	if settings.XtreamHealthIntervalMin <= 0 {
+		settings.XtreamHealthIntervalMin = 10
+	}
+	for _, p := range settings.Files.Xtream {
+		if p != nil && p.PasswordEnc != "" {
+			if plain, decErr := DecryptSecret(p.PasswordEnc); decErr == nil {
+				RegisterRedactedSecret(plain)
+			}
+		}
 	}
 
 	// Einstellungen von den Flags übernehmen
@@ -312,7 +336,7 @@ func setDeviceID() {
 }
 
 // Provider Streaming-URL zu Threadfin Streaming-URL konvertieren
-func createStreamingURL(streamingType, playlistID, channelNumber, channelName, url string, backup_channel_1 *BackupStream, backup_channel_2 *BackupStream, backup_channel_3 *BackupStream) (streamingURL string, err error) {
+func createStreamingURL(streamingType, playlistID, channelNumber, channelName, url string, backup_channel_1 *BackupStream, backup_channel_2 *BackupStream, backup_channel_3 *BackupStream, backupStreams ...BackupStream) (streamingURL string, err error) {
 
 	var streamInfo StreamInfo
 	var serverProtocol string
@@ -324,6 +348,10 @@ func createStreamingURL(streamingType, playlistID, channelNumber, channelName, u
 	var urlID = getMD5(fmt.Sprintf("%s-%s", playlistID, url))
 
 	if s, ok := Data.Cache.StreamingURLS[urlID]; ok {
+		if len(backupStreams) > 0 && len(s.BackupStreams) == 0 {
+			s.BackupStreams = backupStreams
+			Data.Cache.StreamingURLS[urlID] = s
+		}
 		streamInfo = s
 
 	} else {
@@ -331,6 +359,7 @@ func createStreamingURL(streamingType, playlistID, channelNumber, channelName, u
 		streamInfo.BackupChannel1 = backup_channel_1
 		streamInfo.BackupChannel2 = backup_channel_2
 		streamInfo.BackupChannel3 = backup_channel_3
+		streamInfo.BackupStreams = backupStreams
 		streamInfo.Name = channelName
 		streamInfo.PlaylistID = playlistID
 		streamInfo.ChannelNumber = channelNumber
@@ -379,10 +408,6 @@ func getStreamInfo(urlID string) (streamInfo StreamInfo, err error) {
 
 	if s, ok := Data.Cache.StreamingURLS[urlID]; ok {
 		s.URL = strings.Trim(s.URL, "\r\n")
-		s.BackupChannel1 = s.BackupChannel1
-		s.BackupChannel2 = s.BackupChannel2
-		s.BackupChannel3 = s.BackupChannel3
-
 		streamInfo = s
 	} else {
 		err = errors.New("streaming error")

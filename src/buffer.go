@@ -26,8 +26,10 @@ import (
 )
 
 type BackupStream struct {
-	PlaylistID string
-	URL        string
+	PlaylistID   string `json:"PlaylistID"`
+	URL          string `json:"URL"`
+	ProviderName string `json:"ProviderName,omitempty"`
+	StreamID     int    `json:"StreamID,omitempty"`
 }
 
 func getActiveClientCount() (count int) {
@@ -172,27 +174,40 @@ func bufferingStream(playlistID string, streamingURL string, backupStream1 *Back
 			return
 		}
 
-		switch playlist.PlaylistID[0:1] {
-
-		case "M":
-			playlistType = "m3u"
-
-		case "H":
-			playlistType = "hdhr"
-
+		if IsXtreamProviderID(playlist.PlaylistID) {
+			playlistType = "xtream"
+		} else {
+			switch playlist.PlaylistID[0:1] {
+			case "M":
+				playlistType = "m3u"
+			case "H":
+				playlistType = "hdhr"
+			}
 		}
 
 		var playListBuffer string
 		systemMutex.Lock()
-		playListInterface := Settings.Files.M3U[playlistID]
-		if playListInterface == nil {
-			playListInterface = Settings.Files.HDHR[playlistID]
-		}
-		if playListMap, ok := playListInterface.(map[string]interface{}); ok {
-			if buffer, ok := playListMap["buffer"].(string); ok {
-				playListBuffer = buffer
-			} else {
+		if playlistType == "xtream" {
+			if xp, ok := Settings.Files.Xtream[playlistID]; ok && xp != nil {
+				playListBuffer = xp.Buffer
+			}
+			if playListBuffer == "" {
+				playListBuffer = Settings.Buffer
+			}
+			if playListBuffer == "" {
 				playListBuffer = "-"
+			}
+		} else {
+			playListInterface := Settings.Files.M3U[playlistID]
+			if playListInterface == nil {
+				playListInterface = Settings.Files.HDHR[playlistID]
+			}
+			if playListMap, ok := playListInterface.(map[string]interface{}); ok {
+				if buffer, ok := playListMap["buffer"].(string); ok {
+					playListBuffer = buffer
+				} else {
+					playListBuffer = "-"
+				}
 			}
 		}
 		systemMutex.Unlock()
@@ -282,13 +297,16 @@ func bufferingStream(playlistID string, streamingURL string, backupStream1 *Back
 
 			// Check if the playlist allows another stream (Tuner)
 			if len(playlist.Streams) >= playlist.Tuner {
-				// If there are backup URLs, use them
+				// If there are backup URLs, use them and return immediately
 				if backupStream1 != nil {
-					bufferingStream(backupStream1.PlaylistID, backupStream1.URL, nil, backupStream2, backupStream3, channelName, w, r)
-				} else if backupStream2 != nil && backupStream1 == nil {
-					bufferingStream(backupStream2.PlaylistID, backupStream2.URL, nil, nil, backupStream3, channelName, w, r)
-				} else if backupStream3 != nil && backupStream1 == nil && backupStream2 == nil {
+					bufferingStream(backupStream1.PlaylistID, backupStream1.URL, backupStream2, backupStream3, nil, channelName, w, r)
+					return
+				} else if backupStream2 != nil {
+					bufferingStream(backupStream2.PlaylistID, backupStream2.URL, backupStream3, nil, nil, channelName, w, r)
+					return
+				} else if backupStream3 != nil {
 					bufferingStream(backupStream3.PlaylistID, backupStream3.URL, nil, nil, nil, channelName, w, r)
+					return
 				}
 
 				showInfo(fmt.Sprintf("Streaming Status:Playlist: %s - No new connections available. Tuner = %d", playlist.PlaylistName, playlist.Tuner))
@@ -1125,7 +1143,19 @@ func thirdPartyBuffer(streamID int, playlistID string, useBackup bool, backupNum
 		}
 
 		showInfo(fmt.Sprintf("%s path:%s", bufferType, path))
-		showInfo("Streaming URL:" + url)
+		// Resolve internal xtream:// URI in memory (credentials stay out of logs & disk)
+		resolvedURL, effectiveUA, _, _, resErr := ResolveXtreamStreamURL(url)
+		if resErr != nil {
+			ShowError(resErr, 0)
+			killClientConnection(streamID, playlistID, false)
+			addErrorToStream(resErr)
+			return
+		}
+		url = resolvedURL
+		if effectiveUA == "" {
+			effectiveUA = Settings.UserAgent
+		}
+		showInfo("Streaming URL:" + RedactSecrets(url))
 
 		var tmpFile = fmt.Sprintf("%s%d.ts", tmpFolder, tmpSegment)
 
@@ -1149,8 +1179,8 @@ func thirdPartyBuffer(streamID int, playlistID string, useBackup bool, backupNum
 			case "FFMPEG":
 				a = strings.Replace(a, "[URL]", url, -1)
 				if i == 0 {
-					if len(Settings.UserAgent) != 0 {
-						args = []string{"-user_agent", Settings.UserAgent}
+					if len(effectiveUA) != 0 {
+						args = []string{"-user_agent", effectiveUA}
 					}
 
 					if playlist.HttpProxyIP != "" && playlist.HttpProxyPort != "" {
@@ -1176,8 +1206,8 @@ func thirdPartyBuffer(streamID int, playlistID string, useBackup bool, backupNum
 					a = strings.Replace(a, "[URL]", url, -1)
 					args = append(args, a)
 
-					if len(Settings.UserAgent) != 0 {
-						args = append(args, fmt.Sprintf(":http-user-agent=%s", Settings.UserAgent))
+					if len(effectiveUA) != 0 {
+						args = append(args, fmt.Sprintf(":http-user-agent=%s", effectiveUA))
 					}
 
 					if len(playlist.HttpUserReferer) != 0 {
@@ -1387,6 +1417,12 @@ func thirdPartyBuffer(streamID int, playlistID string, useBackup bool, backupNum
 }
 
 func getTuner(id, playlistType string) (tuner int) {
+	if playlistType == "xtream" || IsXtreamProviderID(id) {
+		if p, ok := GetXtreamProvider(id); ok && p != nil {
+			return EffectiveXtreamMaxConnections(p)
+		}
+		return 1
+	}
 
 	var playListBuffer string
 	systemMutex.Lock()

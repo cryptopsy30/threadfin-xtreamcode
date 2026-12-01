@@ -171,6 +171,8 @@ type DataStruct struct {
 		ChannelsFiltered map[string]interface{}
 		XEPGCount        int64
 	}
+
+	EpgReviewQueue map[string]EpgReviewSuggestion
 }
 
 // Filter : Wird für die Filterregeln verwendet
@@ -214,29 +216,46 @@ type XEPGChannelStruct struct {
 	XDescription       string        `json:"x-description"`
 	Live               bool          `json:"live"`
 	IsBackupChannel    bool          `json:"is_backup_channel"`
-	BackupChannel1     *BackupStream `json:"backup_channel_1"`
-	BackupChannel2     *BackupStream `json:"backup_channel_2"`
-	BackupChannel3     *BackupStream `json:"backup_channel_3"`
-	ChannelUniqueID    string        `json:"channelUniqueID"`
+	BackupChannel1          *BackupStream  `json:"backup_channel_1"`
+	BackupChannel2          *BackupStream  `json:"backup_channel_2"`
+	BackupChannel3          *BackupStream  `json:"backup_channel_3"`
+	BackupStreams           []BackupStream `json:"backup_streams,omitempty"`
+	BackupStreamsLocked     bool           `json:"backup_streams_locked,omitempty"`
+	ChannelUniqueID         string         `json:"channelUniqueID"`
+	XtreamProviderID        string         `json:"xtream.provider.id,omitempty"`
+	XtreamStreamID          int            `json:"xtream.stream.id,omitempty"`
+	XtreamEPGChannelID      string         `json:"xtream.epg.channel.id,omitempty"`
+	XtreamCategoryID        string         `json:"xtream.category.id,omitempty"`
+	XtreamTVArchive         int            `json:"xtream.tv.archive,omitempty"`
+	XtreamTVArchiveDuration int            `json:"xtream.tv.archive.duration,omitempty"`
+	XMappingSource          string         `json:"x-mapping-source,omitempty"`
+	XMappingConfidence      float64        `json:"x-mapping-confidence,omitempty"`
+	XMappingLocked          bool           `json:"x-mapping-locked,omitempty"`
 }
 
 // M3UChannelStructXEPG : M3U Struktur für XEPG
 type M3UChannelStructXEPG struct {
-	FileM3UID       string `json:"_file.m3u.id,required"`
-	FileM3UName     string `json:"_file.m3u.name,required"`
-	FileM3UPath     string `json:"_file.m3u.path,required"`
-	GroupTitle      string `json:"group-title,required"`
-	Name            string `json:"name,required"`
-	TvgID           string `json:"tvg-id,required"`
-	TvgLogo         string `json:"tvg-logo,required"`
-	TvgChno         string `json:"tvg-chno"`
-	TvgName         string `json:"tvg-name,required"`
-	URL             string `json:"url,required"`
-	UUIDKey         string `json:"_uuid.key,required"`
-	UUIDValue       string `json:"_uuid.value,required"`
-	Values          string `json:"_values,required"`
-	LiveEvent       string `json:"liveEvent,required"`
-	ChannelUniqueID string `json:"channelUniqueID"`
+	FileM3UID               string `json:"_file.m3u.id,required"`
+	FileM3UName             string `json:"_file.m3u.name,required"`
+	FileM3UPath             string `json:"_file.m3u.path,required"`
+	GroupTitle              string `json:"group-title,required"`
+	Name                    string `json:"name,required"`
+	TvgID                   string `json:"tvg-id,required"`
+	TvgLogo                 string `json:"tvg-logo,required"`
+	TvgChno                 string `json:"tvg-chno"`
+	TvgName                 string `json:"tvg-name,required"`
+	URL                     string `json:"url,required"`
+	UUIDKey                 string `json:"_uuid.key,required"`
+	UUIDValue               string `json:"_uuid.value,required"`
+	Values                  string `json:"_values,required"`
+	LiveEvent               string `json:"liveEvent,required"`
+	ChannelUniqueID         string `json:"channelUniqueID"`
+	XtreamProviderID        string `json:"xtream.provider.id,omitempty"`
+	XtreamStreamID          string `json:"xtream.stream.id,omitempty"`
+	XtreamEPGChannelID      string `json:"xtream.epg.channel.id,omitempty"`
+	XtreamCategoryID        string `json:"xtream.category.id,omitempty"`
+	XtreamTVArchive         string `json:"xtream.tv.archive,omitempty"`
+	XtreamTVArchiveDuration string `json:"xtream.tv.archive.duration,omitempty"`
 }
 
 // FilterStruct : Filter Struktur
@@ -262,14 +281,15 @@ type StreamingURLS struct {
 
 // StreamInfo : Informationen zum Kanal für die streaming URL
 type StreamInfo struct {
-	ChannelNumber  string        `json:"channelNumber,required"`
-	Name           string        `json:"name,required"`
-	PlaylistID     string        `json:"playlistID,required"`
-	URL            string        `json:"url,required"`
-	BackupChannel1 *BackupStream `json:"backup_channel_1,required"`
-	BackupChannel2 *BackupStream `json:"backup_channel_2,required"`
-	BackupChannel3 *BackupStream `json:"backup_channel_3,required"`
-	URLid          string        `json:"urlID,required"`
+	ChannelNumber  string         `json:"channelNumber,required"`
+	Name           string         `json:"name,required"`
+	PlaylistID     string         `json:"playlistID,required"`
+	URL            string         `json:"url,required"`
+	BackupChannel1 *BackupStream  `json:"backup_channel_1,required"`
+	BackupChannel2 *BackupStream  `json:"backup_channel_2,required"`
+	BackupChannel3 *BackupStream  `json:"backup_channel_3,required"`
+	BackupStreams  []BackupStream `json:"backup_streams,omitempty"`
+	URLid          string         `json:"urlID,required"`
 }
 
 // Notification : Notifikationen im Webinterface
@@ -306,9 +326,10 @@ type SettingsStruct struct {
 	FileXMLTV         []string `json:"xmltv,omitempty"` // Altes Speichersystem der Provider XML Datei Slice (Wird für die Umwandlung auf das neue benötigt)
 
 	Files struct {
-		HDHR  map[string]interface{} `json:"hdhr"`
-		M3U   map[string]interface{} `json:"m3u"`
-		XMLTV map[string]interface{} `json:"xmltv"`
+		HDHR   map[string]interface{}           `json:"hdhr"`
+		M3U    map[string]interface{}           `json:"m3u"`
+		XMLTV  map[string]interface{}           `json:"xmltv"`
+		Xtream map[string]*XtreamProviderConfig `json:"xtream,omitempty"`
 	} `json:"files"`
 
 	FilesUpdate               bool                  `json:"files.update"`
@@ -341,9 +362,14 @@ type SettingsStruct struct {
 	EnableNonAscii            bool                  `json:"enableNonAscii"`
 	EpgCategories             string                `json:"epgCategories"`
 	EpgCategoriesColors       string                `json:"epgCategoriesColors"`
-	Dummy                     bool                  `json:"dummy"`
-	DummyChannel              string                `json:"dummyChannel"`
-	IgnoreFilters             bool                  `json:"ignoreFilters"`
+	Dummy                     bool            `json:"dummy"`
+	DummyChannel              string          `json:"dummyChannel"`
+	IgnoreFilters             bool            `json:"ignoreFilters"`
+	EpgSourcePriority         []string        `json:"epg.source.priority,omitempty"`
+	EpgFuzzyAutoThreshold     float64         `json:"epg.fuzzy.auto.threshold,omitempty"`
+	EpgFuzzyReviewThreshold   float64         `json:"epg.fuzzy.review.threshold,omitempty"`
+	XtreamHealthIntervalMin   int             `json:"xtream.health.interval.min,omitempty"`
+	Webhooks                  []WebhookConfig `json:"webhooks,omitempty"`
 }
 
 // LanguageUI : Sprache für das WebUI

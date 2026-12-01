@@ -127,7 +127,7 @@ func Init() (err error) {
 	}
 
 	// Menü für das Webinterface
-	System.WEB.Menu = []string{"playlist", "xmltv", "filter", "mapping", "users", "settings", "log", "logout"}
+	System.WEB.Menu = []string{"xtream", "playlist", "xmltv", "filter", "mapping", "users", "settings", "log", "logout"}
 
 	fmt.Println("For help run: " + getPlatformFile(os.Args[0]) + " -h")
 	fmt.Println()
@@ -254,7 +254,7 @@ func StartSystem(updateProviderFiles bool) (err error) {
 	showInfo(fmt.Sprintf("Unfiltered Chan. Limit:%d", System.UnfilteredChannelLimit))
 
 	// Providerdaten aktualisieren
-	if len(Settings.Files.M3U) > 0 && Settings.FilesUpdate == true || updateProviderFiles == true {
+	if (len(Settings.Files.M3U) > 0 || len(Settings.Files.Xtream) > 0) && Settings.FilesUpdate == true || updateProviderFiles == true {
 
 		err = ThreadfinAutoBackup()
 		if err != nil {
@@ -263,6 +263,7 @@ func StartSystem(updateProviderFiles bool) (err error) {
 
 		getProviderData("m3u", "")
 		getProviderData("hdhr", "")
+		SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
 
 		if Settings.EpgSource == "XEPG" {
 			getProviderData("xmltv", "")

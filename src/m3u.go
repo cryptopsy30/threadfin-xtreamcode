@@ -31,6 +31,8 @@ func parsePlaylist(filename, fileType string) (channels []interface{}, err error
 			channels, err = m3u.MakeInterfaceFromM3U(content)
 		case "hdhr":
 			channels, err = makeInteraceFromHDHR(content, playlistName, id)
+		case "xtream":
+			channels, err = parseXtreamPlaylist(filename)
 		}
 
 	}
@@ -350,8 +352,9 @@ func buildM3U(groups []string) (m3u string, err error) {
 		if channel.TvgLogo != "" {
 			logo = imgc.Image.GetURL(channel.TvgLogo, Settings.HttpThreadfinDomain, Settings.Port, Settings.ForceHttps, Settings.HttpsPort, Settings.HttpsThreadfinDomain)
 		}
-		var parameter = fmt.Sprintf(`#EXTINF:0 channelID="%s" tvg-chno="%s" tvg-name="%s" tvg-id="%s" tvg-logo="%s" group-title="%s",%s`+"\n", channel.XEPG, channel.XChannelID, channel.XName, channel.XChannelID, logo, group, channel.XName)
-		var stream, err = createStreamingURL("M3U", channel.FileM3UID, channel.XChannelID, channel.XName, channel.URL, channel.BackupChannel1, channel.BackupChannel2, channel.BackupChannel3)
+		catchupAttrs := BuildCatchupM3UAttributes(channel)
+		var parameter = fmt.Sprintf(`#EXTINF:0 channelID="%s" tvg-chno="%s" tvg-name="%s" tvg-id="%s" tvg-logo="%s" group-title="%s"%s,%s`+"\n", channel.XEPG, channel.XChannelID, channel.XName, channel.XChannelID, logo, group, catchupAttrs, channel.XName)
+		var stream, err = createStreamingURL("M3U", channel.FileM3UID, channel.XChannelID, channel.XName, channel.URL, channel.BackupChannel1, channel.BackupChannel2, channel.BackupChannel3, channel.BackupStreams...)
 		if err == nil {
 			key := group + "|" + stream
 			if _, ok := seenURLInGroup[key]; ok {

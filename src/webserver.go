@@ -30,11 +30,13 @@ func StartWebserver() (err error) {
 
 	http.HandleFunc("/", Index)
 	http.HandleFunc("/stream/", Stream)
+	http.HandleFunc("/timeshift/xtream/", XtreamTimeshiftHandler)
 	http.HandleFunc("/xmltv/", Threadfin)
 	http.HandleFunc("/m3u/", Threadfin)
 	http.HandleFunc("/data/", WS)
 	http.HandleFunc("/web/", Web)
 	http.HandleFunc("/download/", Download)
+	http.HandleFunc("/api/xtream/health", XtreamHealthHandler)
 	http.HandleFunc("/api/", API)
 	http.HandleFunc("/images/", Images)
 	http.HandleFunc("/data_images/", DataImages)
@@ -119,6 +121,12 @@ func Index(w http.ResponseWriter, r *http.Request) {
 // Stream : Web Server /stream/
 func Stream(w http.ResponseWriter, r *http.Request) {
 	var path = strings.Replace(r.RequestURI, "/stream/", "", 1)
+	// Handle credential-free Xtream VOD/Series playback routes before standard Live /stream/<md5> lookup
+	if strings.HasPrefix(path, "xtream-vod/") || strings.HasPrefix(path, "xtream-series/") {
+		handleXtreamVodOrSeriesStream(w, r, path)
+		return
+	}
+
 	streamInfo, err := getStreamInfo(path)
 	if err != nil {
 		ShowError(err, 1203)
@@ -176,15 +184,27 @@ func Stream(w http.ResponseWriter, r *http.Request) {
 
 	var playListBuffer string
 	systemMutex.Lock()
-	playListInterface := Settings.Files.M3U[streamInfo.PlaylistID]
-	if playListInterface == nil {
-		playListInterface = Settings.Files.HDHR[streamInfo.PlaylistID]
-	}
+	if IsXtreamProviderID(streamInfo.PlaylistID) {
+		if xp, ok := Settings.Files.Xtream[streamInfo.PlaylistID]; ok && xp != nil {
+			playListBuffer = xp.Buffer
+		}
+		if playListBuffer == "" {
+			playListBuffer = Settings.Buffer
+		}
+		if playListBuffer == "" {
+			playListBuffer = "-"
+		}
+	} else {
+		playListInterface := Settings.Files.M3U[streamInfo.PlaylistID]
+		if playListInterface == nil {
+			playListInterface = Settings.Files.HDHR[streamInfo.PlaylistID]
+		}
 
-	if playListMap, ok := playListInterface.(map[string]interface{}); ok {
-		if bufferValue, exists := playListMap["buffer"]; exists && bufferValue != nil {
-			if buffer, ok := bufferValue.(string); ok {
-				playListBuffer = buffer
+		if playListMap, ok := playListInterface.(map[string]interface{}); ok {
+			if bufferValue, exists := playListMap["buffer"]; exists && bufferValue != nil {
+				if buffer, ok := bufferValue.(string); ok {
+					playListBuffer = buffer
+				}
 			}
 		}
 	}
@@ -208,6 +228,16 @@ func Stream(w http.ResponseWriter, r *http.Request) {
 
 	showInfo(fmt.Sprintf("Channel Name:%s", streamInfo.Name))
 	showInfo(fmt.Sprintf("Client User-Agent:%s", r.Header.Get("User-Agent")))
+
+	// For native Xtream streams or channels with multi-provider failover in unbuffered/threadfin mode,
+	// proxy through Threadfin so upstream credentials never leak and automatic failover triggers cleanly.
+	if IsXtreamRefURI(streamInfo.URL) && (playListBuffer == "-" || playListBuffer == "" || playListBuffer == "threadfin") {
+		candidates := BuildStreamCandidates(streamInfo)
+		if err := ProxyStreamWithFailover(w, r, candidates, streamInfo.Name); err != nil {
+			ShowError(err, 0)
+		}
+		return
+	}
 
 	switch playListBuffer {
 	case "-":
@@ -278,6 +308,19 @@ func Threadfin(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			ShowError(err, 000)
 			httpStatusError(w, r, 403)
+			return
+		}
+
+		// Dedicated Xtream Movies (VOD) & Series M3U endpoints (excluded from HDHomeRun/XEPG)
+		lowerFile := strings.ToLower(getFilenameFromPath(path))
+		if lowerFile == "vod.m3u" {
+			w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
+			_, _ = w.Write([]byte(BuildVodM3U()))
+			return
+		}
+		if lowerFile == "series.m3u" {
+			w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
+			_, _ = w.Write([]byte(BuildSeriesM3U()))
 			return
 		}
 
@@ -466,7 +509,6 @@ func WS(w http.ResponseWriter, r *http.Request) {
 				ShowError(err, 1022)
 			} else {
 				return
-				break
 			}
 			return
 
@@ -623,14 +665,99 @@ func WS(w http.ResponseWriter, r *http.Request) {
 			resolution, frameRate, audioChannels, _ := probeChannel(request)
 			response.ProbeInfo = ProbeInfoStruct{Resolution: resolution, FrameRate: frameRate, AudioChannel: audioChannels}
 
+		case "testXtreamProvider":
+			if request.XtreamTest != nil {
+				testResp, testErr := TestXtreamProvider(*request.XtreamTest)
+				err = testErr
+				if err == nil {
+					response.XtreamTest = testResp
+				}
+			} else {
+				err = errors.New("missing xtreamTest payload")
+			}
+
+		case "saveXtreamProvider":
+			if request.XtreamSave != nil {
+				_, err = SaveXtreamProvider(*request.XtreamSave)
+				if err == nil {
+					response.OpenMenu = strconv.Itoa(indexOfString("xtream", System.WEB.Menu))
+				}
+			} else {
+				err = errors.New("missing xtreamSave payload")
+			}
+
+		case "refreshXtreamProvider":
+			if request.XtreamProviderID != "" {
+				err = SyncXtreamProvider(request.XtreamProviderID, true, true)
+				if err == nil {
+					if dbErr := buildDatabaseDVR(); dbErr == nil {
+						buildXEPG(false)
+					} else {
+						err = dbErr
+					}
+					response.OpenMenu = strconv.Itoa(indexOfString("xtream", System.WEB.Menu))
+				}
+			} else {
+				SyncAllXtreamProviders(true, true)
+				if dbErr := buildDatabaseDVR(); dbErr == nil {
+					buildXEPG(false)
+				} else {
+					err = dbErr
+				}
+				response.OpenMenu = strconv.Itoa(indexOfString("xtream", System.WEB.Menu))
+			}
+
+		case "deleteXtreamProvider":
+			if request.XtreamProviderID != "" {
+				err = DeleteXtreamProvider(request.XtreamProviderID)
+				if err == nil {
+					response.OpenMenu = strconv.Itoa(indexOfString("xtream", System.WEB.Menu))
+				}
+			} else {
+				err = errors.New("missing xtreamProviderID")
+			}
+
+		case "handleEpgSuggestion":
+			if request.EpgSuggestion != nil {
+				err = HandleEpgSuggestionAction(*request.EpgSuggestion)
+				if err == nil {
+					response.OpenMenu = strconv.Itoa(indexOfString("mapping", System.WEB.Menu))
+				}
+			} else {
+				err = errors.New("missing epgSuggestion payload")
+			}
+
+		case "saveEpgSourcePriority":
+			Settings.EpgSourcePriority = dedupeStrings(request.EpgSourcePriority)
+			err = saveSettings(Settings)
+			if err == nil {
+				buildXEPG(false)
+				response.OpenMenu = strconv.Itoa(indexOfString("mapping", System.WEB.Menu))
+			}
+
+		case "rerunEpgAutoMap":
+			buildXEPG(false)
+			response.OpenMenu = strconv.Itoa(indexOfString("mapping", System.WEB.Menu))
+
+		case "checkXtreamHealth":
+			CheckAllXtreamProvidersHealth()
+			response.OpenMenu = strconv.Itoa(indexOfString("xtream", System.WEB.Menu))
+
+		case "saveWebhooks":
+			Settings.Webhooks = request.Webhooks
+			err = saveSettings(Settings)
+			if err == nil {
+				response.OpenMenu = strconv.Itoa(indexOfString("settings", System.WEB.Menu))
+			}
+
 		default:
 			fmt.Println("+ + + + + + + + + + +", request.Cmd)
 		}
 
 		if err != nil {
 			response.Status = false
-			response.Error = err.Error()
-			response.Settings = Settings
+			response.Error = RedactSecrets(err.Error())
+			response.Settings = SanitizeSettingsForClient(Settings)
 		}
 
 		response = setDefaultResponseData(response, true)
@@ -1085,6 +1212,11 @@ func setDefaultResponseData(response ResponseStruct, data bool) (defaults Respon
 			}
 		}
 	}
+	for _, xp := range Settings.Files.Xtream {
+		if xp != nil && xp.Enabled {
+			totalPlaylistCount += EffectiveXtreamMaxConnections(xp)
+		}
+	}
 
 	// Folgende Daten immer an den Client übergeben
 	defaults.ClientInfo.ARCH = System.ARCH
@@ -1142,7 +1274,8 @@ func setDefaultResponseData(response ResponseStruct, data bool) (defaults Respon
 
 		}
 
-		defaults.Settings = Settings
+		defaults.Settings = SanitizeSettingsForClient(Settings)
+		defaults.EpgReviewQueue = Data.EpgReviewQueue
 
 		defaults.Data.Playlist.M3U.Groups.Text = Data.Playlist.M3U.Groups.Text
 		defaults.Data.Playlist.M3U.Groups.Value = Data.Playlist.M3U.Groups.Value
