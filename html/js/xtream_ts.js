@@ -3,6 +3,144 @@
 // Styled natively to match Threadfin's #111/#222/#333/#444/#00E6FF/lawngreen/red theme.
 var XTREAM_TEST_CACHE = null;
 var XTREAM_EDIT_ID = "";
+function normalizeXtreamFormatToken(raw) {
+    var val = (raw || "").trim().toLowerCase();
+    if (val === "hls" || val === "m3u8")
+        return "m3u8";
+    if (val === "ts" || val === "mpegts")
+        return "ts";
+    return undefined;
+}
+function safeDecodeURIComponent(str) {
+    try {
+        return decodeURIComponent(str);
+    }
+    catch (e) {
+        return str;
+    }
+}
+function parseXtreamLink(rawUrl) {
+    var s = (rawUrl || "").trim().replace(/^["'<>]+|["'<>]+$/g, "").trim();
+    if (!s)
+        return null;
+    if (!/^https?:\/\//i.test(s)) {
+        s = "http://" + s;
+    }
+    var u;
+    try {
+        u = new URL(s);
+    }
+    catch (e) {
+        return null;
+    }
+    if (!u.hostname)
+        return null;
+    var out = {
+        serverUrl: "",
+        suggestedName: u.hostname
+    };
+    if (u.username) {
+        out.username = safeDecodeURIComponent(u.username);
+    }
+    if (u.password) {
+        out.password = safeDecodeURIComponent(u.password);
+    }
+    var qUser = u.searchParams.get("username") || u.searchParams.get("user") || "";
+    if (qUser) {
+        out.username = qUser;
+    }
+    var qPass = u.searchParams.get("password") || u.searchParams.get("pass") || "";
+    if (qPass) {
+        out.password = qPass;
+    }
+    var fmt = normalizeXtreamFormatToken(u.searchParams.get("output") || "");
+    if (fmt) {
+        out.streamFormat = fmt;
+    }
+    var rawSegments = u.pathname.split("/").filter(function (seg) { return seg.length > 0; });
+    var baseSegments = rawSegments.slice();
+    for (var i = 0; i < rawSegments.length; i++) {
+        var segLower = rawSegments[i].toLowerCase();
+        var isPlaylist = segLower === "playlist" && i + 2 < rawSegments.length;
+        var isStream = (segLower === "live" || segLower === "movie" || segLower === "series") && i + 3 < rawSegments.length;
+        if (isPlaylist || isStream) {
+            out.username = safeDecodeURIComponent(rawSegments[i + 1]);
+            out.password = safeDecodeURIComponent(rawSegments[i + 2]);
+            baseSegments = rawSegments.slice(0, i);
+            if (!out.streamFormat && i + 3 < rawSegments.length) {
+                var tailLower = rawSegments[rawSegments.length - 1].toLowerCase();
+                if (/\.m3u8$/i.test(tailLower)) {
+                    out.streamFormat = "m3u8";
+                }
+                else if (/\.ts$/i.test(tailLower)) {
+                    out.streamFormat = "ts";
+                }
+            }
+            break;
+        }
+    }
+    if (baseSegments.length > 0) {
+        var lastLower = baseSegments[baseSegments.length - 1].toLowerCase();
+        if (lastLower === "player_api.php" || lastLower === "panel_api.php" || lastLower === "get.php" || lastLower === "xmltv.php") {
+            baseSegments.pop();
+        }
+    }
+    var basePath = baseSegments.length > 0 ? "/" + baseSegments.map(safeDecodeURIComponent).join("/") : "";
+    out.serverUrl = u.protocol + "//" + u.host + basePath;
+    return out;
+}
+function applyXtreamLinkToForm(rawUrl) {
+    var parsed = parseXtreamLink(rawUrl);
+    if (!parsed)
+        return false;
+    if (!parsed.username && !parsed.password && !parsed.streamFormat) {
+        return false;
+    }
+    var urlEl = document.getElementById("xc-url");
+    var userEl = document.getElementById("xc-user");
+    var passEl = document.getElementById("xc-pass");
+    var fmtEl = document.getElementById("xc-format");
+    var nameEl = document.getElementById("xc-name");
+    var statusEl = document.getElementById("xc-test-status");
+    if (urlEl && parsed.serverUrl) {
+        urlEl.value = parsed.serverUrl;
+    }
+    if (userEl && parsed.username !== undefined) {
+        userEl.value = parsed.username;
+    }
+    if (passEl && parsed.password !== undefined) {
+        passEl.value = parsed.password;
+    }
+    if (fmtEl && parsed.streamFormat) {
+        fmtEl.value = parsed.streamFormat;
+    }
+    if (nameEl && !nameEl.value.trim() && parsed.suggestedName) {
+        nameEl.value = parsed.suggestedName;
+    }
+    if (statusEl) {
+        var details = ["server"];
+        if (parsed.username || parsed.password)
+            details.push("credentials");
+        if (parsed.streamFormat) {
+            details.push(parsed.streamFormat === "m3u8" ? "HLS (.m3u8)" : "MPEG-TS (.ts)");
+        }
+        statusEl.innerHTML =
+            '<span class="xc-badge xc-badge-active"><i class="fas fa-check-circle"></i> Auto-filled</span> ' +
+                '<span class="ms-1 xc-meta-muted">Extracted ' + escapeHtmlXtream(details.join(", ")) + ' from link</span>';
+    }
+    return true;
+}
+function handleXtreamUrlPaste(evt, clearInput) {
+    var clip = evt && evt.clipboardData ? evt.clipboardData.getData("text") : "";
+    if (!clip)
+        return;
+    if (applyXtreamLinkToForm(clip)) {
+        evt.preventDefault();
+        if (clearInput && evt.target) {
+            evt.target.value = "";
+        }
+    }
+}
 function escapeHtmlXtream(str) {
     if (str === undefined || str === null)
         return "";
@@ -195,13 +333,22 @@ function openXtreamProviderModal(providerID) {
     body.innerHTML =
         '<div class="xc-form p-1">' +
             '<div class="row g-3">' +
+            '<div class="col-12">' +
+            '<label class="xc-label" for="xc-quick-link"><i class="fas fa-link" style="color:#00E6FF;"></i> Quick Fill from Playlist / Xtream Link <span class="xc-meta-muted">(optional)</span></label>' +
+            '<input type="text" id="xc-quick-link" placeholder="Paste http://domain.com/playlist/user/pass/m3u_plus?output=hls or get.php?..." ' +
+            'onpaste="handleXtreamUrlPaste(event, true)" ' +
+            'oninput="applyXtreamLinkToForm(this.value)" ' +
+            'onchange="if(applyXtreamLinkToForm(this.value)){this.value=\'\';}">' +
+            '</div>' +
             '<div class="col-md-6">' +
             '<label class="xc-label" for="xc-name">Provider Name</label>' +
             '<input type="text" id="xc-name" placeholder="My IPTV Provider" value="' + escapeHtmlXtream(nameVal) + '">' +
             '</div>' +
             '<div class="col-md-6">' +
             '<label class="xc-label" for="xc-url">Provider URL</label>' +
-            '<input type="text" id="xc-url" placeholder="http://provider.example.com:8080" value="' + escapeHtmlXtream(urlVal) + '">' +
+            '<input type="text" id="xc-url" placeholder="http://provider.example.com:8080 (or paste full link)" value="' + escapeHtmlXtream(urlVal) + '" ' +
+            'onpaste="handleXtreamUrlPaste(event, false)" ' +
+            'onchange="applyXtreamLinkToForm(this.value)">' +
             '</div>' +
             '<div class="col-md-6">' +
             '<label class="xc-label" for="xc-user">Username</label>' +

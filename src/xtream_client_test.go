@@ -85,6 +85,99 @@ func TestNormalizeXtreamServerURL(t *testing.T) {
 	}
 }
 
+func TestParseXtreamURL_PlaylistLink(t *testing.T) {
+	parsed, err := ParseXtreamURL("http://domains.com/playlist/user/pass/m3u_plus?output=hls")
+	if err != nil {
+		t.Fatalf("ParseXtreamURL unexpected err: %v", err)
+	}
+	if parsed.ServerURL != "http://domains.com" {
+		t.Fatalf("ServerURL = %q, want %q", parsed.ServerURL, "http://domains.com")
+	}
+	if parsed.Username != "user" {
+		t.Fatalf("Username = %q, want %q", parsed.Username, "user")
+	}
+	if parsed.Password != "pass" {
+		t.Fatalf("Password = %q, want %q", parsed.Password, "pass")
+	}
+	if parsed.StreamFormat != "m3u8" {
+		t.Fatalf("StreamFormat = %q, want %q", parsed.StreamFormat, "m3u8")
+	}
+	if parsed.SuggestedName != "domains.com" {
+		t.Fatalf("SuggestedName = %q, want %q", parsed.SuggestedName, "domains.com")
+	}
+}
+
+func TestParseXtreamURL_Variants(t *testing.T) {
+	cases := []struct {
+		name       string
+		input      string
+		wantServer string
+		wantUser   string
+		wantPass   string
+		wantFormat string
+		wantName   string
+	}{
+		{
+			name:       "classic get.php with query params and mpegts",
+			input:      "https://iptv.domains.com:8443/get.php?username=alice&password=p%40ss%21&type=m3u_plus&output=mpegts",
+			wantServer: "https://iptv.domains.com:8443",
+			wantUser:   "alice",
+			wantPass:   "p@ss!",
+			wantFormat: "ts",
+			wantName:   "iptv.domains.com",
+		},
+		{
+			name:       "live stream link with .m3u8 extension",
+			input:      "http://line.provider.net:8080/live/myuser/mypass/470481.m3u8",
+			wantServer: "http://line.provider.net:8080",
+			wantUser:   "myuser",
+			wantPass:   "mypass",
+			wantFormat: "m3u8",
+			wantName:   "line.provider.net",
+		},
+		{
+			name:       "panel subpath with URL-encoded credentials",
+			input:      "http://domains.com/panel/playlist/user%40mail.com/pa%2Fss/m3u_plus?output=ts",
+			wantServer: "http://domains.com/panel",
+			wantUser:   "user@mail.com",
+			wantPass:   "pa/ss",
+			wantFormat: "ts",
+			wantName:   "domains.com",
+		},
+		{
+			name:       "basic auth credentials",
+			input:      "http://bob:sec%3Aret@tv.example.org:2095",
+			wantServer: "http://tv.example.org:2095",
+			wantUser:   "bob",
+			wantPass:   "sec:ret",
+			wantFormat: "",
+			wantName:   "tv.example.org",
+		},
+		{
+			name:       "quoted link from email or chat",
+			input:      `"http://domains.com/playlist/user/pass/m3u_plus?output=hls"`,
+			wantServer: "http://domains.com",
+			wantUser:   "user",
+			wantPass:   "pass",
+			wantFormat: "m3u8",
+			wantName:   "domains.com",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseXtreamURL(tc.input)
+			if err != nil {
+				t.Fatalf("ParseXtreamURL(%q) error: %v", tc.input, err)
+			}
+			if got.ServerURL != tc.wantServer || got.Username != tc.wantUser || got.Password != tc.wantPass || got.StreamFormat != tc.wantFormat || got.SuggestedName != tc.wantName {
+				t.Fatalf("ParseXtreamURL(%q) = %+v, want server=%q user=%q pass=%q fmt=%q name=%q",
+					tc.input, got, tc.wantServer, tc.wantUser, tc.wantPass, tc.wantFormat, tc.wantName)
+			}
+		})
+	}
+}
+
 func TestXtreamClient_AllEndpoints(t *testing.T) {
 	srv := newMockXtreamServer(t)
 	defer srv.Close()

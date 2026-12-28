@@ -152,7 +152,18 @@ func IsXtreamProviderPlayable(p *XtreamProviderConfig) bool {
 
 // TestXtreamProvider validates login credentials and fetches live/VOD/series categories.
 func TestXtreamProvider(req XtreamTestRequest) (*XtreamTestResponse, error) {
+	parsedURL, err := ParseXtreamURL(req.ServerURL)
+	if err != nil {
+		return nil, err
+	}
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
+		username = parsedURL.Username
+	}
 	password := req.Password
+	if password == "" {
+		password = parsedURL.Password
+	}
 	if password == "" && req.ID != "" {
 		if existing, ok := GetXtreamProvider(req.ID); ok {
 			dec, err := DecryptSecret(existing.PasswordEnc)
@@ -168,7 +179,7 @@ func TestXtreamProvider(req XtreamTestRequest) (*XtreamTestResponse, error) {
 		proxyURL = fmt.Sprintf("http://%s:%s", req.HttpProxyIP, req.HttpProxyPort)
 	}
 
-	client, err := NewXtreamClient(req.ServerURL, req.Username, password, req.UserAgent, proxyURL, 20*time.Second)
+	client, err := NewXtreamClient(parsedURL.ServerURL, username, password, req.UserAgent, proxyURL, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -211,9 +222,22 @@ func SaveXtreamProvider(req XtreamSaveRequest) (*XtreamProviderConfig, error) {
 		return nil, nil
 	}
 
-	normalizedURL, err := NormalizeXtreamServerURL(req.ServerURL)
+	parsedURL, err := ParseXtreamURL(req.ServerURL)
 	if err != nil {
 		return nil, err
+	}
+	normalizedURL := parsedURL.ServerURL
+	if strings.TrimSpace(req.Username) == "" && parsedURL.Username != "" {
+		req.Username = parsedURL.Username
+	}
+	if strings.TrimSpace(req.Password) == "" && parsedURL.Password != "" {
+		req.Password = parsedURL.Password
+	}
+	if strings.TrimSpace(req.StreamFormat) == "" && parsedURL.StreamFormat != "" {
+		req.StreamFormat = parsedURL.StreamFormat
+	}
+	if strings.TrimSpace(req.Name) == "" && parsedURL.SuggestedName != "" {
+		req.Name = parsedURL.SuggestedName
 	}
 
 	isNew := req.ID == "" || req.ID == "-"
@@ -539,11 +563,6 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 				tvgID = fmt.Sprintf("%s-%d", p.ID, sid)
 			}
 
-			chno := ""
-			if int(st.Num) > 0 {
-				chno = strconv.Itoa(int(st.Num))
-			}
-
 			channels = append(channels, XtreamCachedChannel{
 				ProviderID:        p.ID,
 				ProviderName:      p.Name,
@@ -554,7 +573,7 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 				EPGChannelID:      epgID,
 				TvgID:             tvgID,
 				TvgLogo:           strings.TrimSpace(string(st.StreamIcon)),
-				TvgChno:           chno,
+				TvgChno:           "",
 				TVArchive:         int(st.TVArchive),
 				TVArchiveDuration: int(st.TVArchiveDuration),
 				URL:               fmt.Sprintf("xtream://%s/live/%d.%s", p.ID, sid, ext),
@@ -642,9 +661,9 @@ func parseXtreamPlaylist(filename string) ([]interface{}, error) {
 			"name":                     ch.Name,
 			"tvg-name":                 ch.Name,
 			"tvg-id":                   ch.TvgID,
-			"tvg-logo":                 ch.TvgLogo,
-			"tvg-chno":                 ch.TvgChno,
-			"group-title":              ch.GroupTitle,
+			"tvg-logo":                   ch.TvgLogo,
+			"tvg-chno":                   "",
+			"group-title":                ch.GroupTitle,
 			"url":                      ch.URL,
 			"_uuid.key":                "xtream.stream.id",
 			"_uuid.value":              fmt.Sprintf("%s:%d", ch.ProviderID, ch.StreamID),

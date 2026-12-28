@@ -224,30 +224,134 @@ type XtreamClient struct {
 	HTTPClient *http.Client
 }
 
-// NormalizeXtreamServerURL ensures the URL has a scheme and no trailing slash.
-func NormalizeXtreamServerURL(raw string) (string, error) {
+// ParsedXtreamURL holds server, credential, format, and suggested provider name extracted from an Xtream link.
+type ParsedXtreamURL struct {
+	ServerURL     string
+	Username      string
+	Password      string
+	StreamFormat  string
+	SuggestedName string
+}
+
+func normalizeXtreamStreamFormat(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "hls", "m3u8":
+		return "m3u8"
+	case "ts", "mpegts":
+		return "ts"
+	default:
+		return ""
+	}
+}
+
+// ParseXtreamURL extracts base server URL, optional credentials, stream format, and suggested name from an Xtream or M3U URL.
+func ParseXtreamURL(raw string) (*ParsedXtreamURL, error) {
 	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, `"'<>`)
+	s = strings.TrimSpace(s)
 	if s == "" {
-		return "", errors.New("provider server URL is required")
+		return nil, errors.New("provider server URL is required")
 	}
 	if !strings.HasPrefix(strings.ToLower(s), "http://") && !strings.HasPrefix(strings.ToLower(s), "https://") {
 		s = "http://" + s
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid provider server URL: %s", raw)
+		return nil, fmt.Errorf("invalid provider server URL: %s", raw)
 	}
-	// Strip known API paths if the user pasted player_api.php or get.php
-	cleanPath := strings.TrimRight(u.Path, "/")
-	for _, suffix := range []string{"/player_api.php", "/get.php", "/xmltv.php"} {
-		if strings.HasSuffix(strings.ToLower(cleanPath), suffix) {
-			cleanPath = cleanPath[:len(cleanPath)-len(suffix)]
+
+	out := &ParsedXtreamURL{
+		SuggestedName: u.Hostname(),
+	}
+
+	if u.User != nil {
+		out.Username = u.User.Username()
+		if pw, ok := u.User.Password(); ok {
+			out.Password = pw
 		}
 	}
-	u.Path = cleanPath
-	u.RawQuery = ""
-	u.Fragment = ""
-	return strings.TrimRight(u.String(), "/"), nil
+
+	q := u.Query()
+	if qUser := q.Get("username"); qUser != "" {
+		out.Username = qUser
+	} else if qUser := q.Get("user"); qUser != "" {
+		out.Username = qUser
+	}
+	if qPass := q.Get("password"); qPass != "" {
+		out.Password = qPass
+	} else if qPass := q.Get("pass"); qPass != "" {
+		out.Password = qPass
+	}
+	if fmtVal := normalizeXtreamStreamFormat(q.Get("output")); fmtVal != "" {
+		out.StreamFormat = fmtVal
+	}
+
+	rawSegments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+	if len(rawSegments) == 1 && rawSegments[0] == "" {
+		rawSegments = nil
+	}
+
+	baseSegments := rawSegments
+	for i := 0; i < len(rawSegments); i++ {
+		segLower := strings.ToLower(rawSegments[i])
+		isPlaylist := segLower == "playlist" && i+2 < len(rawSegments)
+		isStream := (segLower == "live" || segLower == "movie" || segLower == "series") && i+3 < len(rawSegments)
+		if isPlaylist || isStream {
+			userDec, err1 := url.PathUnescape(rawSegments[i+1])
+			passDec, err2 := url.PathUnescape(rawSegments[i+2])
+			if err1 == nil && err2 == nil {
+				out.Username = userDec
+				out.Password = passDec
+				baseSegments = rawSegments[:i]
+				if out.StreamFormat == "" && i+3 < len(rawSegments) {
+					tailLower := strings.ToLower(rawSegments[len(rawSegments)-1])
+					if strings.HasSuffix(tailLower, ".m3u8") {
+						out.StreamFormat = "m3u8"
+					} else if strings.HasSuffix(tailLower, ".ts") {
+						out.StreamFormat = "ts"
+					}
+				}
+			}
+			break
+		}
+	}
+
+	var basePath string
+	if len(baseSegments) > 0 {
+		decoded := make([]string, 0, len(baseSegments))
+		for _, seg := range baseSegments {
+			if d, derr := url.PathUnescape(seg); derr == nil {
+				decoded = append(decoded, d)
+			} else {
+				decoded = append(decoded, seg)
+			}
+		}
+		basePath = "/" + strings.Join(decoded, "/")
+	}
+
+	for _, suffix := range []string{"/player_api.php", "/panel_api.php", "/get.php", "/xmltv.php"} {
+		if strings.HasSuffix(strings.ToLower(basePath), suffix) {
+			basePath = basePath[:len(basePath)-len(suffix)]
+			break
+		}
+	}
+
+	baseURL := &url.URL{
+		Scheme: u.Scheme,
+		Host:   u.Host,
+		Path:   basePath,
+	}
+	out.ServerURL = strings.TrimRight(baseURL.String(), "/")
+	return out, nil
+}
+
+// NormalizeXtreamServerURL ensures the URL has a scheme and no trailing slash.
+func NormalizeXtreamServerURL(raw string) (string, error) {
+	parsed, err := ParseXtreamURL(raw)
+	if err != nil {
+		return "", err
+	}
+	return parsed.ServerURL, nil
 }
 
 // NewXtreamClient creates a configured XtreamClient.

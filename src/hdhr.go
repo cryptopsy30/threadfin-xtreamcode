@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"sort"
+	"strconv"
 )
 
 func makeInteraceFromHDHR(content []byte, playlistName, id string) (channels []interface{}, err error) {
@@ -171,6 +173,32 @@ func getLineup() (jsonContent []byte, err error) {
 		}
 
 	}
+
+	sort.Slice(lineup, func(i, j int) bool {
+		si, ok1 := lineup[i].(LineupStream)
+		sj, ok2 := lineup[j].(LineupStream)
+		if !ok1 || !ok2 {
+			return i < j
+		}
+		numI, errI := strconv.ParseFloat(si.GuideNumber, 64)
+		numJ, errJ := strconv.ParseFloat(sj.GuideNumber, 64)
+		if errI == nil && errJ == nil {
+			if numI != numJ {
+				return numI < numJ
+			}
+			return si.GuideName < sj.GuideName
+		}
+		if errI == nil && errJ != nil {
+			return true
+		}
+		if errI != nil && errJ == nil {
+			return false
+		}
+		if si.GuideNumber != sj.GuideNumber {
+			return si.GuideNumber < sj.GuideNumber
+		}
+		return si.GuideName < sj.GuideName
+	})
 
 	jsonContent, err = json.MarshalIndent(lineup, "", "  ")
 

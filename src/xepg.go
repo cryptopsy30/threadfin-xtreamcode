@@ -356,43 +356,78 @@ func createXEPGDatabase() (err error) {
 	settings_json, _ := json.Marshal(settings)
 	json.Unmarshal(settings_json, &Settings)
 
-	// Remove duplicate channels from existing XEPG database based on new hash logic
-	removeDuplicateChannels()
+	// Restore/update stream URLs using unambiguous keys so sibling feeds sharing a tvg-id never clobber each other
+	byUUID := make(map[string]M3UChannelStructXEPG)
+	byIDAndName := make(map[string]M3UChannelStructXEPG)
+	byIDAndNameCount := make(map[string]int)
+	byLegacyKey := make(map[string]M3UChannelStructXEPG)
+	byLegacyKeyCount := make(map[string]int)
 
-	// Get current M3U channels
-	m3uChannels := make(map[string]M3UChannelStructXEPG)
 	for _, dsa := range Data.Streams.Active {
 		var m3uChannel M3UChannelStructXEPG
-		err = json.Unmarshal([]byte(mapToJSON(dsa)), &m3uChannel)
-		if err == nil {
-			// Use tvg-id as the key for matching channels
-			key := m3uChannel.TvgID
-			if key == "" {
-				key = m3uChannel.TvgName
-			}
-			m3uChannels[key] = m3uChannel
+		if err = json.Unmarshal([]byte(mapToJSON(dsa)), &m3uChannel); err != nil {
+			continue
+		}
+		if m3uChannel.UUIDValue != "" {
+			byUUID[m3uChannel.FileM3UID+"|uuid|"+m3uChannel.UUIDValue] = m3uChannel
+		}
+		nameKey := m3uChannel.Name
+		if nameKey == "" {
+			nameKey = m3uChannel.TvgName
+		}
+		idNameKey := m3uChannel.FileM3UID + "|idname|" + m3uChannel.TvgID + "|" + nameKey
+		byIDAndName[idNameKey] = m3uChannel
+		byIDAndNameCount[idNameKey]++
+
+		legacyID := m3uChannel.TvgID
+		if legacyID == "" {
+			legacyID = m3uChannel.TvgName
+		}
+		if legacyID != "" {
+			lk := m3uChannel.FileM3UID + "|id|" + legacyID
+			byLegacyKey[lk] = m3uChannel
+			byLegacyKeyCount[lk]++
 		}
 	}
 
-	// Update URLs in XEPG database
 	for id, dxc := range Data.XEPG.Channels {
 		var xepgChannel XEPGChannelStruct
-		err = json.Unmarshal([]byte(mapToJSON(dxc)), &xepgChannel)
-		if err == nil {
-			// Find matching M3U channel using tvg-id or tvg-name
-			key := xepgChannel.TvgID
-			if key == "" {
-				key = xepgChannel.TvgName
+		if err = json.Unmarshal([]byte(mapToJSON(dxc)), &xepgChannel); err != nil {
+			continue
+		}
+		var matched M3UChannelStructXEPG
+		var found bool
+
+		if xepgChannel.UUIDValue != "" {
+			matched, found = byUUID[xepgChannel.FileM3UID+"|uuid|"+xepgChannel.UUIDValue]
+		} else {
+			nameKey := xepgChannel.Name
+			if nameKey == "" {
+				nameKey = xepgChannel.TvgName
 			}
-			if m3uChannel, ok := m3uChannels[key]; ok {
-				// Always update URL if it's different
-				if xepgChannel.URL != m3uChannel.URL {
-					xepgChannel.URL = m3uChannel.URL
-					Data.XEPG.Channels[id] = xepgChannel
+			idNameKey := xepgChannel.FileM3UID + "|idname|" + xepgChannel.TvgID + "|" + nameKey
+			if byIDAndNameCount[idNameKey] == 1 {
+				matched, found = byIDAndName[idNameKey]
+			} else {
+				legacyID := xepgChannel.TvgID
+				if legacyID == "" {
+					legacyID = xepgChannel.TvgName
+				}
+				lk := xepgChannel.FileM3UID + "|id|" + legacyID
+				if legacyID != "" && byLegacyKeyCount[lk] == 1 {
+					matched, found = byLegacyKey[lk]
 				}
 			}
 		}
+
+		if found && xepgChannel.URL != matched.URL {
+			xepgChannel.URL = matched.URL
+			Data.XEPG.Channels[id] = xepgChannel
+		}
 	}
+
+	// Remove duplicate channels after URL restoration so any previously clobbered ghost duplicates collapse cleanly
+	removeDuplicateChannels()
 
 	// Save updated XEPG database
 	err = saveMapToJSONFile(System.File.XEPG, Data.XEPG.Channels)
@@ -435,9 +470,19 @@ func createXEPGDatabase() (err error) {
 
 	showInfo("XEPG:" + "Update database")
 
-	// Kanal mit fehlenden Kanalnummern löschen.  Delete channel with missing channel numbers
-	for id, dxc := range Data.XEPG.Channels {
+	// Kanal mit fehlenden Kanalnummern löschen & doppelte Kanalnummern reparieren.
+	// Delete channels with missing channel numbers and self-heal duplicate XChannelID collisions.
+	existingIDs := make([]string, 0, len(Data.XEPG.Channels))
+	for id := range Data.XEPG.Channels {
+		existingIDs = append(existingIDs, id)
+	}
+	sort.Strings(existingIDs)
 
+	seenChannelIDs := make(map[string]bool, len(existingIDs))
+	var collidingIDs []string
+
+	for _, id := range existingIDs {
+		dxc := Data.XEPG.Channels[id]
 		var xepgChannel XEPGChannelStruct
 		err = json.Unmarshal([]byte(mapToJSON(dxc)), &xepgChannel)
 		if err != nil {
@@ -446,12 +491,35 @@ func createXEPGDatabase() (err error) {
 
 		if len(xepgChannel.XChannelID) == 0 {
 			delete(Data.XEPG.Channels, id)
+			continue
 		}
+
+		if seenChannelIDs[xepgChannel.XChannelID] {
+			collidingIDs = append(collidingIDs, id)
+			continue
+		}
+		seenChannelIDs[xepgChannel.XChannelID] = true
 
 		if xChannelID, err := strconv.ParseFloat(xepgChannel.XChannelID, 64); err == nil {
 			allChannelNumbers = append(allChannelNumbers, xChannelID)
 		}
+	}
 
+	for _, id := range collidingIDs {
+		dxc := Data.XEPG.Channels[id]
+		var xepgChannel XEPGChannelStruct
+		if err = json.Unmarshal([]byte(mapToJSON(dxc)), &xepgChannel); err != nil {
+			return
+		}
+		startNum := Settings.MappingFirstChannel
+		if startNum <= 0 {
+			startNum = 1000
+		}
+		newChID := getFreeChannelNumber(startNum)
+		seenChannelIDs[newChID] = true
+		xepgChannel.XChannelID = newChID
+		xepgChannel.TvgChno = newChID
+		Data.XEPG.Channels[id] = xepgChannel
 	}
 
 	// Make a map of the db channels based on their previously downloaded attributes -- filename, group, title, etc
@@ -647,9 +715,19 @@ func createXEPGDatabase() (err error) {
 
 			if m3uChannel.TvgChno == "" {
 				xChannelID = getFreeChannelNumber(firstFreeNumber)
-			} else {
+			} else if chNum, parseErr := strconv.ParseFloat(m3uChannel.TvgChno, 64); parseErr == nil {
+				if indexOfFloat64(chNum, allChannelNumbers) == -1 && !seenChannelIDs[m3uChannel.TvgChno] {
+					xChannelID = m3uChannel.TvgChno
+					allChannelNumbers = append(allChannelNumbers, chNum)
+				} else {
+					xChannelID = getFreeChannelNumber(firstFreeNumber)
+				}
+			} else if !seenChannelIDs[m3uChannel.TvgChno] {
 				xChannelID = m3uChannel.TvgChno
+			} else {
+				xChannelID = getFreeChannelNumber(firstFreeNumber)
 			}
+			seenChannelIDs[xChannelID] = true
 
 			var newChannel XEPGChannelStruct
 			newChannel.FileM3UID = m3uChannel.FileM3UID
@@ -995,14 +1073,23 @@ func createXMLTVFile() (err error) {
 	}
 
 	sort.Slice(entries, func(i, j int) bool {
-		chI := entries[i].ch.TvgChno
-		chJ := entries[j].ch.TvgChno
+		chI := entries[i].ch.XChannelID
+		if chI == "" {
+			chI = entries[i].ch.TvgChno
+		}
+		chJ := entries[j].ch.XChannelID
+		if chJ == "" {
+			chJ = entries[j].ch.TvgChno
+		}
 
 		numI, errI := strconv.ParseFloat(chI, 64)
 		numJ, errJ := strconv.ParseFloat(chJ, 64)
 
 		if errI == nil && errJ == nil {
-			return numI < numJ
+			if numI != numJ {
+				return numI < numJ
+			}
+			return entries[i].ch.XName < entries[j].ch.XName
 		}
 
 		if errI == nil && errJ != nil {
@@ -1012,7 +1099,10 @@ func createXMLTVFile() (err error) {
 			return false
 		}
 
-		return chI < chJ
+		if chI != chJ {
+			return chI < chJ
+		}
+		return entries[i].ch.XName < entries[j].ch.XName
 	})
 
 	for _, e := range entries {
@@ -1026,7 +1116,11 @@ func createXMLTVFile() (err error) {
 
 		if xepgChannel.XActive && !xepgChannel.XHideChannel {
 			if (Settings.XepgReplaceChannelTitle && xepgChannel.XMapping == "PPV") || xepgChannel.XName != "" {
-				channel := Channel{ID: xepgChannel.XChannelID, Icon: Icon{Src: imgc.Image.GetURL(xepgChannel.TvgLogo, Settings.HttpThreadfinDomain, Settings.Port, Settings.ForceHttps, Settings.HttpsPort, Settings.HttpsThreadfinDomain)}, DisplayName: []DisplayName{{Value: xepgChannel.XName}}, Active: xepgChannel.XActive, Live: xepgChannel.Live}
+				displayNames := []DisplayName{{Value: xepgChannel.XName}}
+				if xepgChannel.XChannelID != "" && xepgChannel.XChannelID != xepgChannel.XName {
+					displayNames = append(displayNames, DisplayName{Value: xepgChannel.XChannelID})
+				}
+				channel := Channel{ID: xepgChannel.XChannelID, Icon: Icon{Src: imgc.Image.GetURL(xepgChannel.TvgLogo, Settings.HttpThreadfinDomain, Settings.Port, Settings.ForceHttps, Settings.HttpsPort, Settings.HttpsThreadfinDomain)}, DisplayName: displayNames, Active: xepgChannel.XActive, Live: xepgChannel.Live}
 				bytes, _ := xml.MarshalIndent(channel, "  ", "    ")
 				if _, err = writer.Write(bytes); err != nil {
 					return err
