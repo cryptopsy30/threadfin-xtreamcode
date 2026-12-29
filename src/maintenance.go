@@ -3,6 +3,7 @@ package src
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 	"time"
 )
 
@@ -18,7 +19,30 @@ func InitMaintenance() (err error) {
 	return
 }
 
+// dueScheduledUpdates returns scheduled HHMM slots that match now and have not
+// yet run today, updating lastFired so a sub-minute polling cadence never
+// skips a scheduled minute or runs the same slot twice in one day.
+func dueScheduledUpdates(now time.Time, schedules []string, lastFired map[string]string) []string {
+	today := now.Format("2006-01-02")
+	hhmm := now.Format("1504")
+	var due []string
+	for _, raw := range schedules {
+		slot := strings.TrimSpace(raw)
+		if slot == "" || slot != hhmm {
+			continue
+		}
+		if lastFired[slot] == today {
+			continue
+		}
+		lastFired[slot] = today
+		due = append(due, slot)
+	}
+	return due
+}
+
 func maintenance() {
+	lastFiredSchedule := make(map[string]string)
+	lastAutoUpdateDay := ""
 
 	for {
 
@@ -28,45 +52,42 @@ func maintenance() {
 		systemMutex.Lock()
 		if System.ScanInProgress == 0 {
 			systemMutex.Unlock()
-			for _, schedule := range Settings.Update {
+			for _, schedule := range dueScheduledUpdates(t, Settings.Update, lastFiredSchedule) {
 
-				if schedule == t.Format("1504") {
+				showInfo("Update:" + schedule)
 
-					showInfo("Update:" + schedule)
-
-					// Backup erstellen
-					err := ThreadfinAutoBackup()
-					if err != nil {
-						ShowError(err, 000)
-					}
-
-					// Playlist und XMLTV Dateien aktualisieren
-					getProviderData("m3u", "")
-					getProviderData("hdhr", "")
-					SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
-
-					if Settings.EpgSource == "XEPG" {
-						getProviderData("xmltv", "")
-					}
-
-					// Datenbank für DVR erstellen
-					err = buildDatabaseDVR()
-					if err != nil {
-						ShowError(err, 000)
-					}
-
-					systemMutex.Lock()
-					if !Settings.CacheImages && System.ImageCachingInProgress == 0 {
-						systemMutex.Unlock()
-						removeChildItems(System.Folder.ImagesCache)
-					} else {
-						systemMutex.Unlock()
-					}
-
-					// XEPG Dateien erstellen
-					buildXEPG(true)
-
+				// Backup erstellen
+				err := ThreadfinAutoBackup()
+				if err != nil {
+					ShowError(err, 000)
 				}
+
+				// Playlist und XMLTV Dateien aktualisieren
+				getProviderData("m3u", "")
+				getProviderData("hdhr", "")
+				SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
+
+				if Settings.EpgSource == "XEPG" {
+					// Xtream-managed XMLTVs were already refreshed by SyncAllXtreamProviders above.
+					getProviderDataWithOptions("xmltv", "", true)
+				}
+
+				// Datenbank für DVR erstellen
+				err = buildDatabaseDVR()
+				if err != nil {
+					ShowError(err, 000)
+				}
+
+				systemMutex.Lock()
+				if !Settings.CacheImages && System.ImageCachingInProgress == 0 {
+					systemMutex.Unlock()
+					removeChildItems(System.Folder.ImagesCache)
+				} else {
+					systemMutex.Unlock()
+				}
+
+				// XEPG Dateien erstellen
+				buildXEPG(true)
 
 			}
 
@@ -74,8 +95,10 @@ func maintenance() {
 			runDuePerProviderXtreamRefreshes(t)
 
 			// Update Threadfin (Binary)
+			today := t.Format("2006-01-02")
 			systemMutex.Lock()
-			if System.TimeForAutoUpdate == t.Format("1504") {
+			if System.TimeForAutoUpdate == t.Format("1504") && lastAutoUpdateDay != today {
+				lastAutoUpdateDay = today
 				systemMutex.Unlock()
 				BinaryUpdate()
 			} else {
@@ -86,7 +109,9 @@ func maintenance() {
 			systemMutex.Unlock()
 		}
 
-		time.Sleep(60 * time.Second)
+		// Poll every 15s (with per-day deduplication) so slow updates or timer
+		// jitter never drift past and skip a scheduled HHMM minute.
+		time.Sleep(15 * time.Second)
 
 	}
 }

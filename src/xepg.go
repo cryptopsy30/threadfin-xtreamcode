@@ -223,6 +223,9 @@ func updateXEPG(background bool) {
 
 // Mapping Menü für die XMLTV Dateien erstellen
 func createXEPGMapping() {
+	// Always clear the in-memory XMLTV parse cache before a rebuild so freshly
+	// downloaded XMLTV files on disk are guaranteed to be re-parsed.
+	Data.Cache.XMLTV = make(map[string]XMLTV)
 	Data.XMLTV.Files = getLocalProviderFiles("xmltv")
 	Data.XMLTV.Mapping = make(map[string]interface{})
 	currentEPGMatchIndex = &EPGMatchIndex{Sources: make(map[string]*XMLTVSourceIndex)}
@@ -1152,8 +1155,15 @@ func createXMLTVFile() (err error) {
 		}
 	}
 
-	// Close tv root
+	// Close tv root and flush/close before gzip compression so threadfin.xml.gz
+	// never truncates the buffered tail.
 	if _, err = writer.WriteString("</tv>\n"); err != nil {
+		return err
+	}
+	if err = writer.Flush(); err != nil {
+		return err
+	}
+	if err = xmlFile.Close(); err != nil {
 		return err
 	}
 

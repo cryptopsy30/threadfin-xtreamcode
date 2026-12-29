@@ -13,6 +13,10 @@ import (
 
 // fileType: Welcher Dateityp soll aktualisiert werden (m3u, hdhr, xml) | fileID: Update einer bestimmten Datei (Provider ID)
 func getProviderData(fileType, fileID string) (err error) {
+	return getProviderDataWithOptions(fileType, fileID, false)
+}
+
+func getProviderDataWithOptions(fileType, fileID string, skipXtreamManaged bool) (err error) {
 
 	var fileExtension, serverFileName string
 	var body = make([]byte, 0)
@@ -215,8 +219,10 @@ func getProviderData(fileType, fileID string) (err error) {
 
 			if strings.HasPrefix(fileSource, "xtream://") {
 				// Managed automatically by Xtream provider sync
-				if pid, ok := data["xtream.provider.id"].(string); ok && pid != "" {
-					err = SyncXtreamProvider(pid, false, true)
+				if !skipXtreamManaged {
+					if pid, ok := data["xtream.provider.id"].(string); ok && pid != "" {
+						err = SyncXtreamProvider(pid, false, true)
+					}
 				}
 				goto Done
 			}
