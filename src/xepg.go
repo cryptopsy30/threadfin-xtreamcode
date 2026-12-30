@@ -168,13 +168,15 @@ func buildXEPG(background bool) {
 
 				}
 
+				// Clear XMLTV parse cache before signaling ScanInProgress = 0 so callers
+				// waiting on scan completion never race with cache teardown.
+				clearXMLTVCache()
+
 				// Core work is done; exit maintenance
 				systemMutex.Lock()
 				System.ScanInProgress = 0
 				systemMutex.Unlock()
 
-				// Cache löschen
-				clearXMLTVCache()
 				runtime.GC()
 
 			}()
