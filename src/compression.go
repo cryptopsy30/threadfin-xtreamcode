@@ -171,15 +171,28 @@ func compressGZIPFile(sourcePath, targetPath string) (err error) {
 	}
 	defer in.Close()
 
-	out, err := os.Create(targetPath)
+	tmpPath := targetPath + ".tmp"
+	out, err := os.Create(tmpPath)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() {
+		if err != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
 	gw := gzip.NewWriter(out)
-	defer gw.Close()
-
-	_, err = io.Copy(gw, in)
-	return err
+	if _, err = io.Copy(gw, in); err != nil {
+		_ = gw.Close()
+		return err
+	}
+	if err = gw.Close(); err != nil {
+		return err
+	}
+	if err = out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, targetPath)
 }

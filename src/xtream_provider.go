@@ -398,10 +398,11 @@ func DeleteXtreamProvider(id string) error {
 	if p.XMLTVID != "" && Settings.Files.XMLTV != nil {
 		delete(Settings.Files.XMLTV, p.XMLTVID)
 		_ = os.Remove(filepath.Join(System.Folder.Data, p.XMLTVID+".xml"))
-		delete(Data.Cache.XMLTV, filepath.Join(System.Folder.Data, p.XMLTVID+".xml"))
+		invalidateXMLTVCache(p.XMLTVID + ".xml")
 	}
 
 	delete(Settings.Files.Xtream, id)
+	clearXtreamProviderBackoff(id)
 	_ = os.Remove(xtreamLiveCachePath(id))
 	_ = os.Remove(xtreamVodCachePath(id))
 
@@ -459,22 +460,41 @@ func sortedXtreamProviderIDs() []string {
 	return ids
 }
 
+// XtreamSyncOutcome reports which portions of an Xtream provider sync actually updated.
+type XtreamSyncOutcome struct {
+	PlaylistUpdated bool
+	EPGUpdated      bool
+	EPGError        error
+}
+
 // SyncXtreamProvider fetches account health, categories, Live TV streams, XMLTV, and optional VOD/Series.
 func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
+	_, err := SyncXtreamProviderDetailed(providerID, syncPlaylist, syncEPG)
+	return err
+}
+
+// SyncXtreamProviderDetailed runs SyncXtreamProvider and reports granular playlist/EPG outcomes.
+func SyncXtreamProviderDetailed(providerID string, syncPlaylist, syncEPG bool) (XtreamSyncOutcome, error) {
+	return syncXtreamProviderAt(providerID, syncPlaylist, syncEPG, time.Now())
+}
+
+func syncXtreamProviderAt(providerID string, syncPlaylist, syncEPG bool, now time.Time) (XtreamSyncOutcome, error) {
 	xtreamSyncMu.Lock()
 	defer xtreamSyncMu.Unlock()
 
+	var outcome XtreamSyncOutcome
+
 	p, ok := Settings.Files.Xtream[providerID]
 	if !ok || p == nil {
-		return fmt.Errorf("xtream provider %s not found", providerID)
+		return outcome, fmt.Errorf("xtream provider %s not found", providerID)
 	}
 
 	client, err := BuildXtreamClientForProvider(p)
 	if err != nil {
 		p.AccountStatus = EvaluateXtreamAccountSnapshot(nil, err)
-		p.LastHealthCheck = time.Now().Format("2006-01-02 15:04:05")
+		p.LastHealthCheck = now.Format("2006-01-02 15:04:05")
 		_ = saveSettings(Settings)
-		return err
+		return outcome, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -484,20 +504,20 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 	auth, authErr := client.Authenticate(ctx)
 	snap := EvaluateXtreamAccountSnapshot(auth, authErr)
 	p.AccountStatus = snap
-	p.LastHealthCheck = time.Now().Format("2006-01-02 15:04:05")
+	p.LastHealthCheck = now.Format("2006-01-02 15:04:05")
 	if authErr != nil {
 		_ = saveSettings(Settings)
-		return authErr
+		return outcome, authErr
 	}
 
-	nowStr := time.Now().Format("2006-01-02 15:04:05")
+	nowStr := now.Format("2006-01-02 15:04:05")
 
 	// 2. Sync Live TV streams (with pre-import category selection)
 	if syncPlaylist && p.ImportLive {
 		showInfo(fmt.Sprintf("Xtream Live:Syncing provider %s", p.Name))
 		liveCats, err := client.GetLiveCategories(ctx)
 		if err != nil {
-			return fmt.Errorf("fetch live categories: %w", err)
+			return outcome, fmt.Errorf("fetch live categories: %w", err)
 		}
 		p.Stats.LiveCategories = liveCats
 
@@ -525,7 +545,7 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 		} else {
 			fetched, err = client.GetLiveStreams(ctx, "")
 			if err != nil {
-				return fmt.Errorf("fetch live streams: %w", err)
+				return outcome, fmt.Errorf("fetch live streams: %w", err)
 			}
 		}
 
@@ -582,54 +602,86 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 
 		payload, err := json.MarshalIndent(channels, "", "  ")
 		if err != nil {
-			return fmt.Errorf("marshal xtream live cache: %w", err)
+			return outcome, fmt.Errorf("marshal xtream live cache: %w", err)
 		}
 		if err := writeByteToFile(xtreamLiveCachePath(p.ID), payload); err != nil {
-			return fmt.Errorf("write xtream live cache: %w", err)
+			return outcome, fmt.Errorf("write xtream live cache: %w", err)
 		}
 		p.Stats.LiveCount = len(channels)
 		p.LastUpdate = nowStr
+		outcome.PlaylistUpdated = true
+		clearXtreamPlaylistBackoff(p.ID)
 		showInfo(fmt.Sprintf("Xtream Live:Imported %d channels from %s", len(channels), p.Name))
 	} else if syncPlaylist && !p.ImportLive {
 		_ = writeByteToFile(xtreamLiveCachePath(p.ID), []byte("[]"))
 		p.Stats.LiveCount = 0
+		p.LastUpdate = nowStr
+		outcome.PlaylistUpdated = true
+		clearXtreamPlaylistBackoff(p.ID)
 	}
 
-	// 3. Sync provider XMLTV (xmltv.php)
+	// 3. Sync provider XMLTV (xmltv.php) with its own dedicated timeout and atomic disk replacement.
 	if syncEPG && p.ImportLive {
 		showInfo(fmt.Sprintf("Xtream EPG:Downloading xmltv.php for %s", p.Name))
-		xmlBytes, xmlErr := client.DownloadXMLTV(ctx)
+		epgCtx, epgCancel := context.WithTimeout(context.Background(), minXtreamXMLTVTimeout)
+		xmlBytes, xmlErr := client.DownloadXMLTV(epgCtx)
+		epgCancel()
 		if xmlErr != nil {
-			showInfo(fmt.Sprintf("Xtream EPG:Download failed for %s (%s) - will rely on fallback XMLTV sources", p.Name, RedactSecrets(xmlErr.Error())))
+			outcome.EPGError = xmlErr
+			recordXtreamRefreshFailure(p.ID, false, true, now)
+			showInfo(fmt.Sprintf("Xtream EPG:Download failed for %s (%s) - keeping existing cached XMLTV", p.Name, RedactSecrets(xmlErr.Error())))
+			if p.XMLTVID != "" && Settings.Files.XMLTV != nil {
+				if existing, ok := Settings.Files.XMLTV[p.XMLTVID].(map[string]interface{}); ok {
+					errCount, _ := existing["counter.error"].(float64)
+					existing["counter.error"] = errCount + 1.0
+				}
+			}
+			_ = saveSettings(Settings)
+			if !syncPlaylist {
+				return outcome, fmt.Errorf("download xtream xmltv: %w", xmlErr)
+			}
 		} else if len(xmlBytes) > 0 {
 			if p.XMLTVID == "" {
 				p.XMLTVID = "X" + p.ID
 			}
-			xmlPath := filepath.Join(System.Folder.Data, p.XMLTVID+".xml")
-			if err := writeByteToFile(xmlPath, xmlBytes); err != nil {
-				return fmt.Errorf("write xtream xmltv: %w", err)
+			xmlFilename := p.XMLTVID + ".xml"
+			xmlPath := filepath.Join(System.Folder.Data, xmlFilename)
+			tmpXMLPath := xmlPath + ".tmp"
+			if err := writeByteToFile(tmpXMLPath, xmlBytes); err != nil {
+				return outcome, fmt.Errorf("write xtream xmltv temp: %w", err)
+			}
+			if err := os.Rename(tmpXMLPath, xmlPath); err != nil {
+				_ = os.Remove(tmpXMLPath)
+				return outcome, fmt.Errorf("replace xtream xmltv: %w", err)
 			}
 			if Settings.Files.XMLTV == nil {
 				Settings.Files.XMLTV = make(map[string]interface{})
+			}
+			var prevDownloads, prevErrors float64
+			if existing, ok := Settings.Files.XMLTV[p.XMLTVID].(map[string]interface{}); ok {
+				prevDownloads, _ = existing["counter.download"].(float64)
+				prevErrors, _ = existing["counter.error"].(float64)
 			}
 			Settings.Files.XMLTV[p.XMLTVID] = map[string]interface{}{
 				"id.provider":           p.XMLTVID,
 				"name":                  fmt.Sprintf("%s (Xtream EPG)", p.Name),
 				"description":           "Managed automatically by Xtream provider " + p.Name,
 				"type":                  "xmltv",
-				"file." + System.AppName: p.XMLTVID + ".xml",
+				"file." + System.AppName: xmlFilename,
 				"file.source":           fmt.Sprintf("xtream://%s/xmltv.php", p.ID),
 				"last.update":           nowStr,
 				"provider.availability": 100,
-				"counter.download":      1.0,
-				"counter.error":         0.0,
+				"counter.download":      prevDownloads + 1.0,
+				"counter.error":         prevErrors,
 				"xtream.managed":        true,
 				"xtream.provider.id":    p.ID,
 				"compatibility":         map[string]interface{}{},
 			}
 			_ = checkXMLCompatibility(p.XMLTVID, xmlBytes)
-			delete(Data.Cache.XMLTV, xmlPath)
+			invalidateXMLTVCache(xmlFilename)
 			p.LastEPGUpdate = nowStr
+			outcome.EPGUpdated = true
+			clearXtreamEPGBackoff(p.ID)
 			showInfo(fmt.Sprintf("Xtream EPG:Saved xmltv.php for %s [ID: %s]", p.Name, p.XMLTVID))
 		}
 	}
@@ -641,7 +693,7 @@ func SyncXtreamProvider(providerID string, syncPlaylist, syncEPG bool) error {
 		}
 	}
 
-	return saveSettings(Settings)
+	return outcome, saveSettings(Settings)
 }
 
 // parseXtreamPlaylist loads data/<providerID>.xtream.json into Threadfin's internal M3U channel map slice.

@@ -42,17 +42,21 @@ func dueScheduledUpdates(now time.Time, schedules []string, lastFired map[string
 
 func maintenance() {
 	lastFiredSchedule := make(map[string]string)
+	var pendingSchedules []string
 	lastAutoUpdateDay := ""
 
 	for {
 
 		var t = time.Now()
+		pendingSchedules = append(pendingSchedules, dueScheduledUpdates(t, Settings.Update, lastFiredSchedule)...)
 
 		// Aktualisierung der Playlist und XMLTV Dateien
 		systemMutex.Lock()
 		if System.ScanInProgress == 0 {
 			systemMutex.Unlock()
-			for _, schedule := range dueScheduledUpdates(t, Settings.Update, lastFiredSchedule) {
+			toRun := pendingSchedules
+			pendingSchedules = nil
+			for _, schedule := range toRun {
 
 				showInfo("Update:" + schedule)
 

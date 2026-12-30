@@ -96,7 +96,7 @@ func updateUrlsJson() {
 	SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
 
 	if Settings.EpgSource == "XEPG" {
-		getProviderData("xmltv", "")
+		getProviderDataWithOptions("xmltv", "", true)
 	}
 	err := buildDatabaseDVR()
 	if err != nil {
