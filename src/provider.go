@@ -321,7 +321,7 @@ func getProviderDataWithOptions(fileType, fileID string, skipXtreamManaged bool)
 
 		case "xmltv":
 			Settings.Files.XMLTV = dataMap
-			delete(Data.Cache.XMLTV, System.Folder.Data+dataID+fileExtension)
+			invalidateXMLTVCache(dataID + fileExtension)
 
 		}
 

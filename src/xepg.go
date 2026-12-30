@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -41,7 +43,60 @@ func checkXMLCompatibility(id string, body []byte) (err error) {
 	return
 }
 
-var buildXEPGCount int
+var (
+	buildXEPGCount int
+	xmltvCacheMu   sync.Mutex
+)
+
+func getBuildXEPGCount() int {
+	systemMutex.Lock()
+	defer systemMutex.Unlock()
+	return buildXEPGCount
+}
+
+func waitForXEPGScan(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		systemMutex.Lock()
+		inProgress := System.ScanInProgress
+		systemMutex.Unlock()
+		if inProgress == 0 {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+func clearXMLTVCache() {
+	xmltvCacheMu.Lock()
+	defer xmltvCacheMu.Unlock()
+	Data.Cache.XMLTV = make(map[string]XMLTV)
+}
+
+func invalidateXMLTVCache(fileOrName string) {
+	xmltvCacheMu.Lock()
+	defer xmltvCacheMu.Unlock()
+	if len(Data.Cache.XMLTV) == 0 {
+		return
+	}
+	base := filepath.Base(fileOrName)
+	cleaned := filepath.Clean(fileOrName)
+	candidates := []string{
+		fileOrName,
+		cleaned,
+		filepath.Join(System.Folder.Data, base),
+		System.Folder.Data + base,
+	}
+	for _, k := range candidates {
+		delete(Data.Cache.XMLTV, k)
+	}
+	for k := range Data.Cache.XMLTV {
+		if filepath.Clean(k) == cleaned || (base != "" && base != "." && filepath.Base(k) == base) {
+			delete(Data.Cache.XMLTV, k)
+		}
+	}
+}
 
 // XEPG Daten erstellen
 func buildXEPG(background bool) {
@@ -50,11 +105,14 @@ func buildXEPG(background bool) {
 		xepgMutex.Unlock()
 	}()
 
+	systemMutex.Lock()
 	if System.ScanInProgress == 1 {
+		systemMutex.Unlock()
 		return
 	}
-
 	System.ScanInProgress = 1
+	buildXEPGCount++
+	systemMutex.Unlock()
 	// Enter maintenance during core steps
 
 	// Clear streaming URL cache
@@ -116,7 +174,7 @@ func buildXEPG(background bool) {
 				systemMutex.Unlock()
 
 				// Cache löschen
-				Data.Cache.XMLTV = make(map[string]XMLTV)
+				clearXMLTVCache()
 				runtime.GC()
 
 			}()
@@ -131,7 +189,9 @@ func buildXEPG(background bool) {
 			createM3UFile()
 
 			// Exit maintenance before optional background image caching to keep UI responsive
+			systemMutex.Lock()
 			System.ScanInProgress = 0
+			systemMutex.Unlock()
 
 			if Settings.CacheImages && System.ImageCachingInProgress == 0 {
 				go func() {
@@ -155,12 +215,12 @@ func buildXEPG(background bool) {
 					showInfo("XEPG:" + fmt.Sprintf("Ready to use"))
 
 					// Cache löschen
-					Data.Cache.XMLTV = make(map[string]XMLTV)
+					clearXMLTVCache()
 					runtime.GC()
 				}()
 			} else {
 				showInfo("XEPG:" + fmt.Sprintf("Ready to use"))
-				Data.Cache.XMLTV = make(map[string]XMLTV)
+				clearXMLTVCache()
 			}
 
 		}
@@ -168,7 +228,9 @@ func buildXEPG(background bool) {
 	} else {
 
 		getLineup()
+		systemMutex.Lock()
 		System.ScanInProgress = 0
+		systemMutex.Unlock()
 
 	}
 
@@ -201,22 +263,22 @@ func updateXEPG(background bool) {
 				createXMLTVFile()
 				createM3UFile()
 				showInfo("XEPG:" + fmt.Sprintf("Ready to use"))
+				clearXMLTVCache()
 
 			}()
 
 		case true:
 			System.ScanInProgress = 0
+			clearXMLTVCache()
 
 		}
 
 	} else {
 
 		System.ScanInProgress = 0
+		clearXMLTVCache()
 
 	}
-
-	// Cache löschen
-	Data.Cache.XMLTV = make(map[string]XMLTV)
 
 	return
 }
@@ -225,7 +287,7 @@ func updateXEPG(background bool) {
 func createXEPGMapping() {
 	// Always clear the in-memory XMLTV parse cache before a rebuild so freshly
 	// downloaded XMLTV files on disk are guaranteed to be re-parsed.
-	Data.Cache.XMLTV = make(map[string]XMLTV)
+	clearXMLTVCache()
 	Data.XMLTV.Files = getLocalProviderFiles("xmltv")
 	Data.XMLTV.Mapping = make(map[string]interface{})
 	currentEPGMatchIndex = &EPGMatchIndex{Sources: make(map[string]*XMLTVSourceIndex)}
@@ -1026,12 +1088,22 @@ func createXMLTVFile() (err error) {
 
 	showInfo("XEPG:" + fmt.Sprintf("Create XMLTV file (%s)", System.File.XML))
 
-	// Stream XML to disk to avoid huge memory usage
-	xmlFile, err := os.Create(System.File.XML)
+	// Stream XML to a temp file and atomically rename so concurrent readers
+	// never observe a truncated threadfin.xml.
+	tmpXMLPath := System.File.XML + ".tmp"
+	xmlFile, err := os.Create(tmpXMLPath)
 	if err != nil {
 		return err
 	}
-	defer xmlFile.Close()
+	xmlClosed := false
+	defer func() {
+		if !xmlClosed {
+			_ = xmlFile.Close()
+		}
+		if err != nil {
+			_ = os.Remove(tmpXMLPath)
+		}
+	}()
 	writer := bufio.NewWriterSize(xmlFile, 1<<20) // 1MB buffer
 	defer writer.Flush()
 
@@ -1164,6 +1236,11 @@ func createXMLTVFile() (err error) {
 		return err
 	}
 	if err = xmlFile.Close(); err != nil {
+		xmlClosed = true
+		return err
+	}
+	xmlClosed = true
+	if err = os.Rename(tmpXMLPath, System.File.XML); err != nil {
 		return err
 	}
 
@@ -1658,48 +1735,54 @@ func getVideo(program *Program, xmltvProgram *Program, xepgChannel XEPGChannelSt
 
 // Lokale Provider XMLTV Datei laden
 func getLocalXMLTV(file string, xmltv *XMLTV) (err error) {
+	cleaned := filepath.Clean(file)
+	xmltvCacheMu.Lock()
+	if cached, ok := Data.Cache.XMLTV[file]; ok {
+		xmltvCacheMu.Unlock()
+		*xmltv = cached
+		return nil
+	}
+	if cached, ok := Data.Cache.XMLTV[cleaned]; ok {
+		xmltvCacheMu.Unlock()
+		*xmltv = cached
+		return nil
+	}
+	xmltvCacheMu.Unlock()
 
-	if _, ok := Data.Cache.XMLTV[file]; !ok {
-
-		// Cache initialisieren
-		if len(Data.Cache.XMLTV) == 0 {
-			Data.Cache.XMLTV = make(map[string]XMLTV)
-		}
-
-		// Check file size to determine parsing strategy
-		fileInfo, err := os.Stat(file)
-		if err != nil {
-			err = errors.New("Local copy of the file no longer exists")
-			return err
-		}
-
-		// For large files (>50MB), use streaming parser
-		if fileInfo.Size() > 50*1024*1024 {
-			showInfo("XEPG:" + "Using streaming parser for large XMLTV file: " + file)
-			err = parseXMLTVStream(file, xmltv)
-		} else {
-			// Use original method for smaller files
-			content, err := readByteFromFile(file)
-			if err != nil {
-				err = errors.New("Local copy of the file no longer exists")
-				return err
-			}
-
-			// XML Datei parsen
-			err = xml.Unmarshal(content, &xmltv)
-		}
-
-		if err != nil {
-			return err
-		}
-
-		Data.Cache.XMLTV[file] = *xmltv
-
-	} else {
-		*xmltv = Data.Cache.XMLTV[file]
+	// Check file size to determine parsing strategy
+	fileInfo, err := os.Stat(cleaned)
+	if err != nil {
+		err = errors.New("Local copy of the file no longer exists")
+		return err
 	}
 
-	return
+	// For large files (>50MB), use streaming parser
+	if fileInfo.Size() > 50*1024*1024 {
+		showInfo("XEPG:" + "Using streaming parser for large XMLTV file: " + cleaned)
+		err = parseXMLTVStream(cleaned, xmltv)
+	} else {
+		// Use original method for smaller files
+		content, readErr := readByteFromFile(cleaned)
+		if readErr != nil {
+			return errors.New("Local copy of the file no longer exists")
+		}
+
+		// XML Datei parsen
+		err = xml.Unmarshal(content, &xmltv)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	xmltvCacheMu.Lock()
+	if Data.Cache.XMLTV == nil {
+		Data.Cache.XMLTV = make(map[string]XMLTV)
+	}
+	Data.Cache.XMLTV[cleaned] = *xmltv
+	xmltvCacheMu.Unlock()
+
+	return nil
 }
 
 // parseXMLTVStream : Streaming XML parser for large XMLTV files

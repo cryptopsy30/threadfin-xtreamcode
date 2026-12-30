@@ -12,10 +12,83 @@ import (
 )
 
 var (
-	monitorStartOnce sync.Once
-	monitorMu        sync.Mutex
-	lastAlertedState = make(map[string]string)
+	monitorStartOnce       sync.Once
+	monitorMu              sync.Mutex
+	lastAlertedState       = make(map[string]string)
+	lastFailedPlaylistSync = make(map[string]time.Time)
+	lastFailedEPGSync      = make(map[string]time.Time)
 )
+
+const (
+	defaultXtreamEPGRefreshInterval = 6 * time.Hour
+	xtreamRefreshFailureBackoff     = 10 * time.Minute
+)
+
+// ResetXtreamRefreshBackoff clears per-provider failure backoff timers (used by tests).
+func ResetXtreamRefreshBackoff() {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	lastFailedPlaylistSync = make(map[string]time.Time)
+	lastFailedEPGSync = make(map[string]time.Time)
+}
+
+func recordXtreamRefreshFailure(providerID string, playlistFailed, epgFailed bool, now time.Time) {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	if playlistFailed {
+		lastFailedPlaylistSync[providerID] = now
+	}
+	if epgFailed {
+		lastFailedEPGSync[providerID] = now
+	}
+}
+
+func clearXtreamPlaylistBackoff(providerID string) {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	delete(lastFailedPlaylistSync, providerID)
+}
+
+func clearXtreamEPGBackoff(providerID string) {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	delete(lastFailedEPGSync, providerID)
+}
+
+func clearXtreamProviderBackoff(providerID string) {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	delete(lastFailedPlaylistSync, providerID)
+	delete(lastFailedEPGSync, providerID)
+}
+
+func isXtreamPlaylistInBackoff(providerID string, now time.Time) bool {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	if t, ok := lastFailedPlaylistSync[providerID]; ok && now.Sub(t) < xtreamRefreshFailureBackoff {
+		return true
+	}
+	return false
+}
+
+func isXtreamEPGInBackoff(providerID string, now time.Time) bool {
+	monitorMu.Lock()
+	defer monitorMu.Unlock()
+	if t, ok := lastFailedEPGSync[providerID]; ok && now.Sub(t) < xtreamRefreshFailureBackoff {
+		return true
+	}
+	return false
+}
+
+func effectiveXtreamEPGRefreshInterval(p *XtreamProviderConfig) time.Duration {
+	if p == nil || !p.Enabled || !p.ImportLive {
+		return 0
+	}
+	if p.EPGRefreshIntervalMinutes > 0 {
+		return time.Duration(p.EPGRefreshIntervalMinutes) * time.Minute
+	}
+	return defaultXtreamEPGRefreshInterval
+}
 
 // StartXtreamHealthMonitor launches the periodic background provider health check loop once.
 func StartXtreamHealthMonitor() {
@@ -304,11 +377,19 @@ func XtreamHealthHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// runDuePerProviderXtreamRefreshes checks providers with custom refresh intervals and syncs any that are due.
+// runDuePerProviderXtreamRefreshes checks providers with custom (or default 6h) refresh intervals
+// and syncs any that are due, applying failure backoff so failing upstreams never trigger 15s storms.
 func runDuePerProviderXtreamRefreshes(now time.Time) {
 	if len(Settings.Files.Xtream) == 0 {
 		return
 	}
+	systemMutex.Lock()
+	busy := System.ScanInProgress != 0
+	systemMutex.Unlock()
+	if busy {
+		return
+	}
+
 	anyUpdated := false
 	for _, id := range sortedXtreamProviderIDs() {
 		p := Settings.Files.Xtream[id]
@@ -318,22 +399,30 @@ func runDuePerProviderXtreamRefreshes(now time.Time) {
 		needPlaylist := false
 		needEPG := false
 
-		if p.RefreshIntervalMinutes > 0 {
+		if p.RefreshIntervalMinutes > 0 && !isXtreamPlaylistInBackoff(id, now) {
 			if lastT, err := time.ParseInLocation("2006-01-02 15:04:05", p.LastUpdate, time.Local); err != nil || now.Sub(lastT) >= time.Duration(p.RefreshIntervalMinutes)*time.Minute {
 				needPlaylist = true
 			}
 		}
-		if p.EPGRefreshIntervalMinutes > 0 && Settings.EpgSource == "XEPG" {
-			if lastT, err := time.ParseInLocation("2006-01-02 15:04:05", p.LastEPGUpdate, time.Local); err != nil || now.Sub(lastT) >= time.Duration(p.EPGRefreshIntervalMinutes)*time.Minute {
+		if epgInterval := effectiveXtreamEPGRefreshInterval(p); epgInterval > 0 && Settings.EpgSource == "XEPG" && !isXtreamEPGInBackoff(id, now) {
+			if lastT, err := time.ParseInLocation("2006-01-02 15:04:05", p.LastEPGUpdate, time.Local); err != nil || now.Sub(lastT) >= epgInterval {
 				needEPG = true
 			}
 		}
 
 		if needPlaylist || needEPG {
 			showInfo(fmt.Sprintf("Xtream Schedule:Refreshing %s (playlist=%t, epg=%t)", p.Name, needPlaylist, needEPG))
-			if err := SyncXtreamProvider(id, needPlaylist, needEPG); err != nil {
+			outcome, err := syncXtreamProviderAt(id, needPlaylist, needEPG, now)
+			if err != nil {
 				ShowError(err, 0)
-			} else {
+			}
+			if needPlaylist && !outcome.PlaylistUpdated {
+				recordXtreamRefreshFailure(id, true, false, now)
+			}
+			if needEPG && !outcome.EPGUpdated {
+				recordXtreamRefreshFailure(id, false, true, now)
+			}
+			if outcome.PlaylistUpdated || outcome.EPGUpdated {
 				anyUpdated = true
 			}
 		}

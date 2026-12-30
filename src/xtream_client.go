@@ -1,9 +1,11 @@
 package src
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"time"
 )
+
+const minXtreamXMLTVTimeout = 3 * time.Minute
 
 // FlexString unmarshals JSON strings, numbers, booleans, or null into a string.
 // Xtream Codes panels frequently oscillate between integer and string fields.
@@ -369,9 +373,10 @@ func NewXtreamClient(serverURL, username, password, userAgent, proxyURL string, 
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	if strings.TrimSpace(userAgent) == "" {
-		if Settings.UserAgent != "" {
-			userAgent = Settings.UserAgent
+	userAgent = strings.TrimSpace(userAgent)
+	if userAgent == "" {
+		if trimmedGlobal := strings.TrimSpace(Settings.UserAgent); trimmedGlobal != "" {
+			userAgent = trimmedGlobal
 		} else {
 			userAgent = "Threadfin/Xtream"
 		}
@@ -417,14 +422,22 @@ func (c *XtreamClient) playerAPIURL(action string, extra map[string]string) stri
 }
 
 func (c *XtreamClient) doGet(ctx context.Context, rawURL string) ([]byte, error) {
+	return c.doGetWithClient(ctx, c.HTTPClient, rawURL)
+}
+
+func (c *XtreamClient) doGetWithClient(ctx context.Context, httpClient *http.Client, rawURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build xtream request: %w", err)
 	}
-	req.Header.Set("User-Agent", c.UserAgent)
+	ua := strings.TrimSpace(c.UserAgent)
+	if ua == "" {
+		ua = "Threadfin/Xtream"
+	}
+	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept", "application/json, application/xml, */*")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("xtream request failed: %s", RedactSecrets(err.Error()))
 	}
@@ -586,37 +599,92 @@ func (c *XtreamClient) GetSeriesInfo(ctx context.Context, seriesID int) (*Xtream
 	return &info, nil
 }
 
-// DownloadXMLTV downloads xmltv.php and transparently decompresses gzipped payloads.
+// ValidateXMLTVPayload verifies that body is a well-formed, non-empty XMLTV document
+// with a root <tv> element so HTML error pages, JSON responses, or truncated streams
+// never overwrite a working cached XMLTV file.
+func ValidateXMLTVPayload(body []byte) error {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) == 0 {
+		return errors.New("xmltv payload is empty")
+	}
+	headLen := len(trimmed)
+	if headLen > 512 {
+		headLen = 512
+	}
+	headLower := strings.ToLower(string(trimmed[:headLen]))
+	if strings.Contains(headLower, "<!doctype html") || strings.Contains(headLower, "<html") {
+		return errors.New("xmltv payload appears to be an HTML page")
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		return errors.New("xmltv payload appears to be JSON rather than XML")
+	}
+
+	decoder := xml.NewDecoder(bytes.NewReader(trimmed))
+	decoder.Strict = false
+	for {
+		tok, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("xmltv payload is not valid XML: %w", err)
+		}
+		if start, ok := tok.(xml.StartElement); ok {
+			if !strings.EqualFold(start.Name.Local, "tv") {
+				return fmt.Errorf("xmltv root element is <%s>, expected <tv>", start.Name.Local)
+			}
+			// Walk to the matching </tv> end tag so mid-stream truncations are rejected.
+			if err := decoder.Skip(); err != nil {
+				return fmt.Errorf("xmltv payload is truncated or malformed: %w", err)
+			}
+			return nil
+		}
+	}
+}
+
+// DownloadXMLTV downloads xmltv.php, transparently decompresses gzipped payloads,
+// and validates that the result is well-formed XMLTV before returning.
 func (c *XtreamClient) DownloadXMLTV(ctx context.Context) ([]byte, error) {
 	q := url.Values{}
 	q.Set("username", c.Username)
 	q.Set("password", c.Password)
 	xmltvURL := fmt.Sprintf("%s/xmltv.php?%s", c.BaseURL, q.Encode())
 
-	// XMLTV files can be large; use at least a 2-minute timeout
-	origTimeout := c.HTTPClient.Timeout
-	if origTimeout < 2*time.Minute {
-		clientCopy := *c.HTTPClient
-		clientCopy.Timeout = 2 * time.Minute
-		prev := c.HTTPClient
-		c.HTTPClient = &clientCopy
-		defer func() { c.HTTPClient = prev }()
+	// XMLTV files can be large; use a shallow-copied client with at least minXtreamXMLTVTimeout
+	// so concurrent callers never race on c.HTTPClient.
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: minXtreamXMLTVTimeout}
+	} else if httpClient.Timeout < minXtreamXMLTVTimeout {
+		clientCopy := *httpClient
+		clientCopy.Timeout = minXtreamXMLTVTimeout
+		httpClient = &clientCopy
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, minXtreamXMLTVTimeout)
+		defer cancel()
 	}
 
-	body, err := c.doGet(ctx, xmltvURL)
+	body, err := c.doGetWithClient(ctx, httpClient, xmltvURL)
 	if err != nil {
 		return nil, err
 	}
 
 	// Check gzip magic bytes (0x1f, 0x8b) in case server sends raw gzip without Content-Encoding header
 	if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
-		gz, gzErr := gzip.NewReader(strings.NewReader(string(body)))
-		if gzErr == nil {
-			defer gz.Close()
-			if unzipped, rErr := io.ReadAll(gz); rErr == nil {
-				return unzipped, nil
-			}
+		gz, gzErr := gzip.NewReader(bytes.NewReader(body))
+		if gzErr != nil {
+			return nil, fmt.Errorf("decompress raw gzip xmltv: %w", gzErr)
 		}
+		unzipped, rErr := io.ReadAll(gz)
+		_ = gz.Close()
+		if rErr != nil {
+			return nil, fmt.Errorf("read raw gzip xmltv: %w", rErr)
+		}
+		body = unzipped
+	}
+
+	body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
+	if err := ValidateXMLTVPayload(body); err != nil {
+		return nil, err
 	}
 	return body, nil
 }

@@ -266,7 +266,7 @@ func StartSystem(updateProviderFiles bool) (err error) {
 		SyncAllXtreamProviders(true, Settings.EpgSource == "XEPG")
 
 		if Settings.EpgSource == "XEPG" {
-			getProviderData("xmltv", "")
+			getProviderDataWithOptions("xmltv", "", true)
 		}
 
 	}
